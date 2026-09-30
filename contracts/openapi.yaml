@@ -1,0 +1,1363 @@
+openapi: 3.1.0
+info:
+  title: Custom Messenger CRM API
+  version: 1.0.0-draft.2
+  description: |
+    Контракт между Django backend и клиентами (Flutter, Next.js).
+    Покрывает фазы 1–3: auth, справочники, контакты, заказы, realtime.
+    Чаты (фаза 6) добавляются отдельной версией контракта.
+
+    Общие правила — docs/architecture/04-api-conventions.md.
+    - Ошибки: application/problem+json, клиенты ветвятся только по `code`.
+    - Клиенты игнорируют неизвестные поля и неизвестные значения enum.
+    - Все POST/PATCH, кроме /auth/* и /realtime/ticket, требуют Idempotency-Key.
+    - Refresh токена на клиенте выполняется single-flight (один запрос одновременно).
+servers:
+  - url: http://localhost:8000
+    description: local
+  - url: https://{host}
+    variables:
+      host:
+        default: crm.example.com
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+  - name: me
+  - name: districts
+  - name: contacts
+  - name: employees
+  - name: orders
+  - name: order-requests
+  - name: realtime
+  - name: health
+
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: healthz
+      security: []
+      responses:
+        '200':
+          description: Процесс жив
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+  /readyz:
+    get:
+      tags: [health]
+      operationId: readyz
+      security: []
+      responses:
+        '200':
+          description: БД и Redis доступны
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: authLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      description: |
+        Доверенное устройство → 200 TokenPair.
+        Новое устройство → 202 OtpChallenge, код уже отправлен в WhatsApp; далее /auth/otp/verify.
+        401 invalid_credentials | account_not_activated.
+      responses:
+        '200':
+          description: Успешный вход
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '202':
+          description: Требуется подтверждение устройства кодом
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpChallenge' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/otp/request:
+    post:
+      tags: [auth]
+      operationId: authOtpRequest
+      security: []
+      description: |
+        Отправляет код в WhatsApp. Для неизвестного номера отвечает так же (202), но ничего не отправляет.
+        purpose=activate — первый вход (пароль ещё не задан); reset_password — сброс; login — повторная отправка при входе.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpRequest' }
+      responses:
+        '202':
+          description: Код отправлен (или запрос принят)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpChallenge' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/otp/verify:
+    post:
+      tags: [auth]
+      operationId: authOtpVerify
+      security: []
+      description: |
+        login → tokens; activate / reset_password → password_setup_token.
+        422 invalid_code, 410 otp_expired.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerifyRequest' }
+      responses:
+        '200':
+          description: Код верный
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpVerifyResult' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/password/set:
+    post:
+      tags: [auth]
+      operationId: authPasswordSet
+      security: []
+      description: Задать пароль по password_setup_token (после activate или reset_password). Возвращает токены.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordSetRequest' }
+      responses:
+        '200':
+          description: Пароль задан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: authRefresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: Новая пара токенов (refresh ротируется)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: authLogout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204': { description: 'Refresh отозван, устройство отключено' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/me:
+    get:
+      tags: [me]
+      operationId: getMe
+      responses:
+        '200':
+          description: Текущий пользователь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/employees:
+    get:
+      tags: [employees]
+      operationId: listEmployees
+      description: |
+        Только admin. Активные сотрудники (role=employee) для экрана «Назначить».
+        Сортировка: свободные (active_order_id = null) первыми, затем по имени. Без пагинации.
+      parameters:
+        - name: query
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/Employee' }
+        '403': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/districts:
+    get:
+      tags: [districts]
+      operationId: listDistricts
+      description: Активные районы организации, отсортированы по sort_order, name. Без пагинации.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/District' }
+        '401': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      description: Только admin. Поиск по имени (trigram) и по цифрам телефона.
+      parameters:
+        - name: query
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactPage' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      description: Только admin. Телефон нормализуется в E.164 (регион по умолчанию KG).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/contacts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getContact
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      description: |
+        admin — все заказы организации.
+        employee — заказы в статусе new (access=limited) + свои (access=full).
+        Сортировка: created_at desc, id desc.
+      parameters:
+        - name: status
+          in: query
+          description: Один или несколько статусов через запятую.
+          schema: { type: string, example: 'new,in_progress' }
+        - name: district_id
+          in: query
+          schema: { type: integer }
+        - name: assignee
+          in: query
+          description: '`me` или id сотрудника (id — только admin).'
+          schema: { type: string, example: me }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [orders]
+      operationId: createOrder
+      description: Только admin. Создаёт заказ в статусе new и событие order.created.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/counts:
+    get:
+      tags: [orders]
+      operationId: orderCounts
+      description: Счётчики для вкладок в пределах видимых пользователю заказов.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderCounts' }
+
+  /api/v1/orders/{id}:
+    get:
+      tags: [orders]
+      operationId: getOrder
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '404': { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [orders]
+      operationId: editOrder
+      description: Только admin, статусы new и in_progress. Требует актуальную version.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderEdit' }
+      responses:
+        '200':
+          description: Изменён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/take:
+    post:
+      tags: [orders]
+      operationId: takeOrder
+      description: |
+        Только employee. new → in_progress, исполнитель = текущий пользователь.
+        409 order_not_available — заказ уже взят/не new.
+        409 employee_has_active_order — у сотрудника уже есть in_progress (meta.active_order_id).
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Заказ взят (access=full)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/assign:
+    post:
+      tags: [orders]
+      operationId: assignOrder
+      description: |
+        Только admin. new → in_progress или передача in_progress другому сотруднику.
+        422 — assignee не активный сотрудник организации / тот же исполнитель.
+        409 employee_has_active_order — у выбранного уже есть заказ в работе (meta.active_order_id).
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignBody' }
+      responses:
+        '200':
+          description: Назначен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/unassign:
+    post:
+      tags: [orders]
+      operationId: unassignOrder
+      description: Только admin. in_progress → new, исполнитель снимается.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonBody' }
+      responses:
+        '200':
+          description: Снят
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/requests:
+    post:
+      tags: [order-requests]
+      operationId: createOrderRequest
+      description: |
+        Только текущий исполнитель. Виды и допустимые статусы заказа — 03-orders §3.8.
+        409 request_already_pending, 409 invalid_transition, 403 not_assignee.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderRequestCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/order-requests:
+    get:
+      tags: [order-requests]
+      operationId: listOrderRequests
+      description: |
+        Раздел «Запросы». admin — все запросы организации; employee — только свои.
+        Сортировка: created_at desc, id desc.
+      parameters:
+        - name: status
+          in: query
+          description: Один или несколько через запятую.
+          schema: { type: string, example: pending }
+        - name: kind
+          in: query
+          description: Один или несколько через запятую.
+          schema: { type: string, example: 'cancel,change' }
+        - name: order_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequestPage' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/order-requests/counts:
+    get:
+      tags: [order-requests]
+      operationId: orderRequestCounts
+      description: Бейдж раздела «Запросы» (в пределах видимых запросов).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pending]
+                properties:
+                  pending: { type: integer }
+
+  /api/v1/order-requests/{id}:
+    get:
+      tags: [order-requests]
+      operationId: getOrderRequest
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequest' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/order-requests/{id}/approve:
+    post:
+      tags: [order-requests]
+      operationId: approveOrderRequest
+      description: |
+        Только admin. Применяет действие запроса в той же транзакции.
+        409 request_not_pending | request_not_applicable (запрос остаётся pending).
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommentBody' }
+      responses:
+        '200':
+          description: Одобрен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/order-requests/{id}/reject:
+    post:
+      tags: [order-requests]
+      operationId: rejectOrderRequest
+      description: Только admin, причина обязательна.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonBody' }
+      responses:
+        '200':
+          description: Отклонён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/order-requests/{id}/withdraw:
+    post:
+      tags: [order-requests]
+      operationId: withdrawOrderRequest
+      description: Только автор, только pending.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Отозван
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderRequest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/submit:
+    post:
+      tags: [orders]
+      operationId: submitOrder
+      description: Только исполнитель. in_progress → review.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommentBody' }
+      responses:
+        '200':
+          description: Отправлен на проверку
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/approve:
+    post:
+      tags: [orders]
+      operationId: approveOrder
+      description: Только admin. review → completed.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommentBody' }
+      responses:
+        '200':
+          description: Одобрен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/return:
+    post:
+      tags: [orders]
+      operationId: returnOrder
+      description: |
+        Только admin. review → in_progress (тому же исполнителю) или review → new (to_pool=true).
+        409 assignee_busy — исполнитель уже взял другой заказ; предложить to_pool=true.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReturnBody' }
+      responses:
+        '200':
+          description: Возвращён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/cancel:
+    post:
+      tags: [orders]
+      operationId: cancelOrder
+      description: Только admin. new|in_progress|review → cancelled.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonBody' }
+      responses:
+        '200':
+          description: Отменён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/transitions:
+    get:
+      tags: [orders]
+      operationId: listOrderTransitions
+      description: admin — любой заказ; employee — только свой (где он исполнитель). Сортировка по времени asc.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/OrderTransition' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/realtime/ticket:
+    post:
+      tags: [realtime]
+      operationId: createRealtimeTicket
+      description: Одноразовый тикет (30 с) для подключения к wss://host/ws/v1/events?ticket=...&after=<seq>
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RealtimeTicket' }
+
+  /api/v1/events:
+    get:
+      tags: [realtime]
+      operationId: listEvents
+      description: Догрузка событий после курсора (для восстановления без WebSocket).
+      parameters:
+        - name: after
+          in: query
+          required: true
+          schema: { type: integer, minimum: 0, format: int64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventPage' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID v4, один на намерение пользователя; переиспользуется при повторе.
+      schema: { type: string, format: uuid }
+
+  responses:
+    Problem:
+      description: Ошибка (RFC 9457)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        checks:
+          type: object
+          additionalProperties: { type: string }
+
+    Problem:
+      type: object
+      required: [type, code, title, status, request_id]
+      properties:
+        type: { type: string, format: uri }
+        code:
+          type: string
+          description: Стабильный машинный код, см. 04-api-conventions.md §4.2
+          examples: [employee_has_active_order]
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: [string, 'null'] }
+        request_id: { type: string }
+        errors:
+          type: [object, 'null']
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              required: [code, message]
+              properties:
+                code: { type: string }
+                message: { type: string }
+        meta:
+          type: [object, 'null']
+          additionalProperties: true
+
+    Role:
+      type: string
+      enum: [admin, employee]
+
+    Platform:
+      type: string
+      enum: [ios, android, web]
+
+    DeviceInfo:
+      type: object
+      required: [device_id, platform, app_version]
+      properties:
+        device_id: { type: string, format: uuid }
+        platform: { $ref: '#/components/schemas/Platform' }
+        app_version: { type: string, maxLength: 32 }
+
+    LoginRequest:
+      type: object
+      required: [phone, password, device]
+      properties:
+        phone: { type: string, maxLength: 32, examples: ['+996 555 430 820'] }
+        password: { type: string, minLength: 1, maxLength: 128, format: password }
+        device: { $ref: '#/components/schemas/DeviceInfo' }
+
+    RefreshRequest:
+      type: object
+      required: [refresh]
+      properties:
+        refresh: { type: string }
+
+    TokenPair:
+      type: object
+      required: [access, refresh, access_expires_at, user]
+      properties:
+        access: { type: string }
+        refresh: { type: string }
+        access_expires_at: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/Me' }
+
+    OtpPurpose:
+      type: string
+      enum: [activate, login, reset_password]
+
+    OtpRequest:
+      type: object
+      required: [phone, purpose, device]
+      properties:
+        phone: { type: string, maxLength: 32 }
+        purpose: { $ref: '#/components/schemas/OtpPurpose' }
+        device: { $ref: '#/components/schemas/DeviceInfo' }
+
+    OtpChallenge:
+      type: object
+      required: [challenge_id, channel, expires_at, resend_available_at]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        channel: { type: string, enum: [whatsapp] }
+        expires_at: { type: string, format: date-time }
+        resend_available_at: { type: string, format: date-time }
+
+    OtpVerifyRequest:
+      type: object
+      required: [challenge_id, code]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+
+    OtpVerifyResult:
+      type: object
+      required: [tokens, password_setup_token]
+      properties:
+        tokens:
+          oneOf:
+            - $ref: '#/components/schemas/TokenPair'
+            - type: 'null'
+        password_setup_token: { type: [string, 'null'] }
+
+    PasswordSetRequest:
+      type: object
+      required: [password_setup_token, password]
+      properties:
+        password_setup_token: { type: string }
+        password: { type: string, minLength: 8, maxLength: 128, format: password }
+
+    Employee:
+      type: object
+      required: [id, full_name, phone, active_order_id]
+      properties:
+        id: { type: integer, format: int64 }
+        full_name: { type: string }
+        phone: { type: string }
+        active_order_id: { type: [integer, 'null'], format: int64 }
+
+    UserBrief:
+      type: object
+      required: [id, full_name]
+      properties:
+        id: { type: integer, format: int64 }
+        full_name: { type: string }
+
+    Me:
+      type: object
+      required: [id, full_name, phone, role, organization, active_order_id]
+      properties:
+        id: { type: integer, format: int64 }
+        full_name: { type: string }
+        phone: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        organization:
+          type: object
+          required: [id, name, timezone]
+          properties:
+            id: { type: integer, format: int64 }
+            name: { type: string }
+            timezone: { type: string }
+        active_order_id:
+          type: [integer, 'null']
+          format: int64
+          description: id заказа сотрудника в статусе in_progress; для admin всегда null.
+
+    District:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+
+    ContactPhone:
+      type: object
+      required: [e164, is_primary, has_whatsapp_chat]
+      properties:
+        e164: { type: string, examples: ['+996555430820'] }
+        is_primary: { type: boolean }
+        has_whatsapp_chat: { type: boolean }
+
+    Contact:
+      type: object
+      required: [id, display_name, phones, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        display_name: { type: string }
+        note: { type: string }
+        phones:
+          type: array
+          items: { $ref: '#/components/schemas/ContactPhone' }
+        created_at: { type: string, format: date-time }
+
+    ContactBrief:
+      type: object
+      required: [id, display_name, primary_phone]
+      properties:
+        id: { type: integer, format: int64 }
+        display_name: { type: string }
+        primary_phone: { type: [string, 'null'] }
+
+    ContactCreate:
+      type: object
+      required: [display_name, phone]
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { type: string, maxLength: 32 }
+        note: { type: string, maxLength: 2000 }
+
+    ContactPage:
+      type: object
+      required: [results, next_cursor, has_more]
+      properties:
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/Contact' }
+        next_cursor: { type: [string, 'null'] }
+        has_more: { type: boolean }
+
+    OrderStatus:
+      type: string
+      enum: [new, in_progress, review, completed, cancelled]
+
+    OrderAction:
+      type: string
+      enum:
+        - edit
+        - take
+        - assign
+        - unassign
+        - submit
+        - approve
+        - return
+        - cancel
+        - request_extra_work
+        - request_cancel
+        - request_change
+        - request_release
+
+    OrderAccess:
+      type: string
+      enum: [limited, full]
+      description: limited — сотрудник смотрит заказ в new; поля с пометкой [full] равны null.
+
+    Order:
+      type: object
+      required:
+        - id
+        - number
+        - status
+        - access
+        - title
+        - district
+        - version
+        - created_at
+        - allowed_actions
+        - description
+        - address
+        - contact
+        - conversation_id
+        - assignee
+        - created_by
+        - updated_at
+        - taken_at
+        - submitted_at
+        - completed_at
+        - cancelled_at
+        - last_return_reason
+        - parent_order_id
+        - pending_request_kinds
+      properties:
+        id: { type: integer, format: int64 }
+        number: { type: integer, format: int64, examples: [1054] }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        access: { $ref: '#/components/schemas/OrderAccess' }
+        title: { type: string }
+        district: { $ref: '#/components/schemas/District' }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        allowed_actions:
+          type: array
+          items: { $ref: '#/components/schemas/OrderAction' }
+        description:
+          type: [string, 'null']
+          description: '[full]'
+        address:
+          type: [string, 'null']
+          description: '[full]'
+        contact:
+          description: '[full]'
+          oneOf:
+            - $ref: '#/components/schemas/ContactBrief'
+            - type: 'null'
+        conversation_id:
+          type: [integer, 'null']
+          format: int64
+          description: '[full]'
+        assignee:
+          description: '[full]'
+          oneOf:
+            - $ref: '#/components/schemas/UserBrief'
+            - type: 'null'
+        created_by:
+          description: '[full]'
+          oneOf:
+            - $ref: '#/components/schemas/UserBrief'
+            - type: 'null'
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+          description: '[full]'
+        taken_at: { type: [string, 'null'], format: date-time, description: '[full]' }
+        submitted_at: { type: [string, 'null'], format: date-time, description: '[full]' }
+        completed_at: { type: [string, 'null'], format: date-time, description: '[full]' }
+        cancelled_at: { type: [string, 'null'], format: date-time, description: '[full]' }
+        last_return_reason: { type: [string, 'null'], description: '[full]' }
+        parent_order_id:
+          type: [integer, 'null']
+          format: int64
+          description: '[full] Заказ создан из запроса extra_work этого заказа.'
+        pending_request_kinds:
+          description: '[full] Виды запросов по заказу, ожидающих решения.'
+          oneOf:
+            - type: array
+              items: { $ref: '#/components/schemas/OrderRequestKind' }
+            - type: 'null'
+
+    AssignBody:
+      type: object
+      required: [assignee_id]
+      properties:
+        assignee_id: { type: integer, format: int64 }
+
+    OrderRef:
+      type: object
+      required: [id, number, title, status]
+      properties:
+        id: { type: integer, format: int64 }
+        number: { type: integer, format: int64 }
+        title: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+
+    OrderRequestKind:
+      type: string
+      enum: [extra_work, cancel, change, release]
+
+    OrderRequestStatus:
+      type: string
+      enum: [pending, approved, rejected, withdrawn, expired]
+
+    OrderChangeProposal:
+      type: object
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        description: { type: string, maxLength: 2000 }
+        address: { type: string, minLength: 3, maxLength: 300 }
+        district_id: { type: integer, format: int64 }
+
+    FieldChange:
+      type: object
+      required: [from, to]
+      properties:
+        from: {}
+        to: {}
+
+    ExtraWork:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        description: { type: string, maxLength: 2000, default: '' }
+
+    OrderRequestCreate:
+      type: object
+      required: [kind, comment]
+      description: changes обязателен только для kind=change, extra_work — только для kind=extra_work; иначе 422.
+      properties:
+        kind: { $ref: '#/components/schemas/OrderRequestKind' }
+        comment: { type: string, minLength: 3, maxLength: 1000 }
+        changes: { $ref: '#/components/schemas/OrderChangeProposal' }
+        extra_work: { $ref: '#/components/schemas/ExtraWork' }
+
+    OrderRequest:
+      type: object
+      required:
+        - id
+        - kind
+        - status
+        - order
+        - author
+        - comment
+        - changes
+        - extra_work
+        - resolved_by
+        - resolution_comment
+        - resolved_at
+        - result_order_id
+        - created_at
+        - allowed_actions
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { $ref: '#/components/schemas/OrderRequestKind' }
+        status: { $ref: '#/components/schemas/OrderRequestStatus' }
+        order: { $ref: '#/components/schemas/OrderRef' }
+        author: { $ref: '#/components/schemas/UserBrief' }
+        comment: { type: string }
+        changes:
+          description: 'Для change: {поле: {from, to}}; district_id — id районов.'
+          oneOf:
+            - type: object
+              additionalProperties: { $ref: '#/components/schemas/FieldChange' }
+            - type: 'null'
+        extra_work:
+          oneOf:
+            - $ref: '#/components/schemas/ExtraWork'
+            - type: 'null'
+        resolved_by:
+          oneOf:
+            - $ref: '#/components/schemas/UserBrief'
+            - type: 'null'
+        resolution_comment: { type: string }
+        resolved_at: { type: [string, 'null'], format: date-time }
+        result_order_id: { type: [integer, 'null'], format: int64 }
+        created_at: { type: string, format: date-time }
+        allowed_actions:
+          type: array
+          items:
+            type: string
+            enum: [approve, reject, withdraw]
+
+    OrderRequestPage:
+      type: object
+      required: [results, next_cursor, has_more]
+      properties:
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/OrderRequest' }
+        next_cursor: { type: [string, 'null'] }
+        has_more: { type: boolean }
+
+    OrderCreate:
+      type: object
+      required: [title, district_id, address, contact_id]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        description: { type: string, maxLength: 2000, default: '' }
+        district_id: { type: integer, format: int64 }
+        address: { type: string, minLength: 3, maxLength: 300 }
+        contact_id: { type: integer, format: int64 }
+        conversation_id: { type: [integer, 'null'], format: int64 }
+
+    OrderEdit:
+      type: object
+      required: [version]
+      minProperties: 2
+      properties:
+        version: { type: integer }
+        title: { type: string, minLength: 3, maxLength: 120 }
+        description: { type: string, maxLength: 2000 }
+        district_id: { type: integer, format: int64 }
+        address: { type: string, minLength: 3, maxLength: 300 }
+        contact_id: { type: integer, format: int64 }
+        conversation_id: { type: [integer, 'null'], format: int64 }
+
+    CommentBody:
+      type: object
+      properties:
+        comment: { type: string, maxLength: 500, default: '' }
+
+    ReasonBody:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 3, maxLength: 500 }
+
+    ReturnBody:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 3, maxLength: 500 }
+        to_pool: { type: boolean, default: false }
+
+    OrderPage:
+      type: object
+      required: [results, next_cursor, has_more]
+      properties:
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/Order' }
+        next_cursor: { type: [string, 'null'] }
+        has_more: { type: boolean }
+
+    OrderCounts:
+      type: object
+      required: [new, in_progress, review, completed, cancelled]
+      properties:
+        new: { type: integer }
+        in_progress: { type: integer }
+        review: { type: integer }
+        completed: { type: integer }
+        cancelled: { type: integer }
+
+    OrderTransition:
+      type: object
+      required: [id, action, from_status, to_status, actor, comment, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        action:
+          type: string
+          enum: [create, edit, take, assign, unassign, submit, approve, return, cancel]
+        from_status:
+          oneOf:
+            - $ref: '#/components/schemas/OrderStatus'
+            - type: 'null'
+        to_status: { $ref: '#/components/schemas/OrderStatus' }
+        actor: { $ref: '#/components/schemas/UserBrief' }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RealtimeTicket:
+      type: object
+      required: [ticket, expires_at, ws_url]
+      properties:
+        ticket: { type: string }
+        expires_at: { type: string, format: date-time }
+        ws_url: { type: string, examples: ['wss://crm.example.com/ws/v1/events'] }
+
+    EventType:
+      type: string
+      enum:
+        - order.created
+        - order.updated
+        - order.taken
+        - order.submitted
+        - order.approved
+        - order.returned
+        - order.cancelled
+        - order.assigned
+        - order.unassigned
+        - order_request.created
+        - order_request.resolved
+
+    Event:
+      type: object
+      required: [seq, type, occurred_at, data]
+      properties:
+        seq: { type: integer, format: int64 }
+        type: { $ref: '#/components/schemas/EventType' }
+        occurred_at: { type: string, format: date-time }
+        data:
+          type: object
+          additionalProperties: true
+          description: 'order.*: {order_id, status, version}; order_request.*: {request_id, order_id, kind, status}. Тонкое событие — данные брать через REST.'
+
+    EventPage:
+      type: object
+      required: [events, last_seq, has_more, resync_required]
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/Event' }
+        last_seq: { type: integer, format: int64 }
+        has_more: { type: boolean }
+        resync_required: { type: boolean }
