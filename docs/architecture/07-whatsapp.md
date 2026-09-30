@@ -71,7 +71,7 @@
 
 `visible_conversations(user)`:
 - admin → все;
-- employee → `Conversation.objects.filter(orders__assignee=user, orders__status="in_progress").distinct()` (не больше одного, потому что активный заказ один).
+- employee → `Conversation.objects.filter(orders__assignee=user, orders__status="in_progress").distinct()`. Обычно один диалог; с одобренными дополнительными заказами (ADR-0017) — по одному на каждый заказ в работе.
 
 Правило действует для всего: списка, истории, отправки, вложений (pre-signed URL), `read`, `typing`. При потере доступа (submit, передача, снятие) сервер шлёт бывшему исполнителю `conversation.access_revoked {conversation_id}`, и клиент закрывает экран чата.
 

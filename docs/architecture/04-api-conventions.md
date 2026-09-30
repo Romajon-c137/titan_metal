@@ -19,13 +19,13 @@
   "detail": "Завершите заказ #1051, прежде чем брать новый.",
   "request_id": "7f9c...",
   "errors": null,
-  "meta": { "active_order_id": 51 }
+  "meta": { "active_order_ids": [51] }
 }
 ```
 
 - `code` — стабильная машинная строка. Клиенты ветвятся только по `code`, никогда по `title`/`detail`.
 - `errors` — только для `validation_error`: `{ "field_name": [ { "code": "required", "message": "..." } ] }`, поле `non_field_errors` для общих ошибок.
-- `meta` — дополнительные данные конкретной ошибки (`current_version`, `active_order_id`).
+- `meta` — дополнительные данные конкретной ошибки (`current_version`, `active_order_ids`).
 
 Реализация: `apps/core/errors.py`:
 - `class DomainError(Exception): code, status, title, detail, meta`

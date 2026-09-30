@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Custom Messenger CRM API
-  version: 1.0.0-draft.2
+  version: 1.0.0-draft.3
   description: |
     Контракт между Django backend и клиентами (Flutter, Next.js).
     Покрывает фазы 1–3: auth, справочники, контакты, заказы, realtime.
@@ -204,7 +204,7 @@ paths:
       operationId: listEmployees
       description: |
         Только admin. Активные сотрудники (role=employee) для экрана «Назначить».
-        Сортировка: свободные (active_order_id = null) первыми, затем по имени. Без пагинации.
+        Сортировка: свободные (active_order_ids пуст) первыми, затем по имени. Без пагинации.
       parameters:
         - name: query
           in: query
@@ -403,7 +403,8 @@ paths:
       description: |
         Только employee. new → in_progress, исполнитель = текущий пользователь.
         409 order_not_available — заказ уже взят/не new.
-        409 employee_has_active_order — у сотрудника уже есть in_progress (meta.active_order_id).
+        409 employee_has_active_order — у сотрудника уже есть in_progress (meta.active_order_ids).
+        Занятый сотрудник вместо take отправляет запрос extra_order (POST /orders/{id}/requests).
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -424,7 +425,7 @@ paths:
       description: |
         Только admin. new → in_progress или передача in_progress другому сотруднику.
         422 — assignee не активный сотрудник организации / тот же исполнитель.
-        409 employee_has_active_order — у выбранного уже есть заказ в работе (meta.active_order_id).
+        409 employee_has_active_order — у выбранного уже есть заказ в работе (meta.active_order_ids).
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -473,7 +474,9 @@ paths:
       tags: [order-requests]
       operationId: createOrderRequest
       description: |
-        Только текущий исполнитель. Виды и допустимые статусы заказа — 03-orders §3.8.
+        cancel/change/release — только текущий исполнитель заказа.
+        extra_order — сотрудник, у которого уже есть заказ в работе, на заказ в статусе new («Запросить дополнительно»).
+        Виды и допустимые статусы — 03-orders §3.8.
         409 request_already_pending, 409 invalid_transition, 403 not_assignee.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -928,12 +931,15 @@ components:
 
     Employee:
       type: object
-      required: [id, full_name, phone, active_order_id]
+      required: [id, full_name, phone, active_order_ids]
       properties:
         id: { type: integer, format: int64 }
         full_name: { type: string }
         phone: { type: string }
-        active_order_id: { type: [integer, 'null'], format: int64 }
+        active_order_ids:
+          type: array
+          description: Заказы в работе, основной первым. Пусто — свободен.
+          items: { type: integer, format: int64 }
 
     UserBrief:
       type: object
@@ -944,7 +950,7 @@ components:
 
     Me:
       type: object
-      required: [id, full_name, phone, role, organization, active_order_id]
+      required: [id, full_name, phone, role, organization, active_order_ids]
       properties:
         id: { type: integer, format: int64 }
         full_name: { type: string }
@@ -957,10 +963,10 @@ components:
             id: { type: integer, format: int64 }
             name: { type: string }
             timezone: { type: string }
-        active_order_id:
-          type: [integer, 'null']
-          format: int64
-          description: id заказа сотрудника в статусе in_progress; для admin всегда null.
+        active_order_ids:
+          type: array
+          description: Заказы сотрудника в статусе in_progress, основной первым (дополнительные — ADR-0017). Для admin всегда пусто.
+          items: { type: integer, format: int64 }
 
     District:
       type: object
@@ -1030,7 +1036,7 @@ components:
         - approve
         - return
         - cancel
-        - request_extra_work
+        - request_extra_order
         - request_cancel
         - request_change
         - request_release
@@ -1064,7 +1070,7 @@ components:
         - completed_at
         - cancelled_at
         - last_return_reason
-        - parent_order_id
+        - is_extra
         - pending_request_kinds
       properties:
         id: { type: integer, format: int64 }
@@ -1112,12 +1118,11 @@ components:
         completed_at: { type: [string, 'null'], format: date-time, description: '[full]' }
         cancelled_at: { type: [string, 'null'], format: date-time, description: '[full]' }
         last_return_reason: { type: [string, 'null'], description: '[full]' }
-        parent_order_id:
-          type: [integer, 'null']
-          format: int64
-          description: '[full] Заказ создан из запроса extra_work этого заказа.'
+        is_extra:
+          type: [boolean, 'null']
+          description: '[full] Дополнительный заказ, выданный сверх лимита по запросу extra_order.'
         pending_request_kinds:
-          description: '[full] Виды запросов по заказу, ожидающих решения.'
+          description: 'full — все ожидающие запросы по заказу; limited — только свои (например, ["extra_order"] = «запрос отправлен»).'
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/OrderRequestKind' }
@@ -1140,7 +1145,7 @@ components:
 
     OrderRequestKind:
       type: string
-      enum: [extra_work, cancel, change, release]
+      enum: [extra_order, cancel, change, release]
 
     OrderRequestStatus:
       type: string
@@ -1162,22 +1167,14 @@ components:
         from: {}
         to: {}
 
-    ExtraWork:
-      type: object
-      required: [title]
-      properties:
-        title: { type: string, minLength: 3, maxLength: 120 }
-        description: { type: string, maxLength: 2000, default: '' }
-
     OrderRequestCreate:
       type: object
       required: [kind, comment]
-      description: changes обязателен только для kind=change, extra_work — только для kind=extra_work; иначе 422.
+      description: changes обязателен для kind=change и запрещён для остальных видов; иначе 422.
       properties:
         kind: { $ref: '#/components/schemas/OrderRequestKind' }
         comment: { type: string, minLength: 3, maxLength: 1000 }
         changes: { $ref: '#/components/schemas/OrderChangeProposal' }
-        extra_work: { $ref: '#/components/schemas/ExtraWork' }
 
     OrderRequest:
       type: object
@@ -1189,11 +1186,9 @@ components:
         - author
         - comment
         - changes
-        - extra_work
         - resolved_by
         - resolution_comment
         - resolved_at
-        - result_order_id
         - created_at
         - allowed_actions
       properties:
@@ -1209,17 +1204,12 @@ components:
             - type: object
               additionalProperties: { $ref: '#/components/schemas/FieldChange' }
             - type: 'null'
-        extra_work:
-          oneOf:
-            - $ref: '#/components/schemas/ExtraWork'
-            - type: 'null'
         resolved_by:
           oneOf:
             - $ref: '#/components/schemas/UserBrief'
             - type: 'null'
         resolution_comment: { type: string }
         resolved_at: { type: [string, 'null'], format: date-time }
-        result_order_id: { type: [integer, 'null'], format: int64 }
         created_at: { type: string, format: date-time }
         allowed_actions:
           type: array

@@ -106,7 +106,7 @@
 ## T-1.7 /me
 **Зависит от:** T-1.6
 
-**Сделать:** `GET /api/v1/me` по схеме `Me`. `active_order_id` пока всегда `null`: реальное значение и тест на него добавляются в T-2.3. Permission `HasOrganization` (403 `no_organization`).
+**Сделать:** `GET /api/v1/me` по схеме `Me`. `active_order_ids` пока всегда `[]`: реальное значение и тест на него добавляются в T-2.3. Permission `HasOrganization` (403 `no_organization`).
 
 **Тесты:** admin и employee получают свою роль и организацию; суперпользователь без организации → 403 `no_organization`.
 

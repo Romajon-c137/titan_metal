@@ -186,14 +186,15 @@ Constraints:
 | assignee | FK User | null, PROTECT |
 | created_by | FK User | PROTECT |
 | version | int | начинается с 1, +1 при каждом изменении |
-| parent_order | FK Order | null, PROTECT; заказ создан из запроса `extra_work` |
+| is_extra | bool | default false; заказ получен сверх лимита по одобренному запросу `extra_order` (ADR-0017); сбрасывается при возврате в `new` |
 | last_return_reason | varchar(500) | blank; денормализация для UI |
 | created_at, updated_at | | |
 | taken_at, submitted_at, completed_at, cancelled_at | timestamptz | null |
 
 Constraints (все обязательны, это последний рубеж защиты инвариантов):
 - `order_number_unique_per_org`: `UniqueConstraint(organization, number)`.
-- `one_in_progress_order_per_assignee`: `UniqueConstraint(fields=[assignee], condition=Q(status="in_progress"))`.
+- `one_primary_order_per_assignee`: `UniqueConstraint(fields=[assignee], condition=Q(status="in_progress", is_extra=False))` — не больше одного **основного** заказа в работе.
+- `order_new_is_not_extra`: `CHECK (status <> 'new' OR NOT is_extra)`.
 - `order_new_has_no_assignee`: `CHECK (status <> 'new' OR assignee_id IS NULL)`.
 - `order_active_has_assignee`: `CHECK (status NOT IN ('in_progress','review','completed') OR assignee_id IS NOT NULL)`.
 - `order_status_valid`: `CHECK (status IN (...))`.
@@ -227,23 +228,20 @@ Constraints (все обязательны, это последний рубеж
 |---|---|---|
 | id | bigint | PK |
 | organization | FK | |
-| order | FK Order | PROTECT |
-| kind | varchar(16) | `extra_work` \| `cancel` \| `change` \| `release` |
+| order | FK Order | PROTECT; для `extra_order` — запрашиваемый заказ в статусе `new`, для остальных — заказ автора |
+| kind | varchar(16) | `extra_order` \| `cancel` \| `change` \| `release` |
 | status | varchar(16) | `pending` \| `approved` \| `rejected` \| `withdrawn` \| `expired` |
-| author | FK User | PROTECT; исполнитель заказа на момент создания |
+| author | FK User | PROTECT; для `extra_order` — сотрудник с заказом в работе; для остальных — исполнитель заказа |
 | comment | varchar(1000) | 3..1000; пояснение сотрудника |
 | changes | jsonb | только для `change`: `{"address": {"from": "...", "to": "..."}}`; `from` фиксируется при создании |
-| extra_work | jsonb | только для `extra_work`: `{"title": "...", "description": "..."}` |
 | resolved_by | FK User | null |
 | resolution_comment | varchar(500) | blank; для `rejected` обязателен |
 | resolved_at | timestamptz | null |
-| result_order | FK Order | null; созданный заказ для `extra_work` |
 | created_at, updated_at | | |
 
 Constraints:
-- `one_pending_request_per_kind`: `UniqueConstraint(order, kind) WHERE status='pending'`.
+- `one_pending_request_per_kind`: `UniqueConstraint(order, kind, author) WHERE status='pending'`.
 - `request_changes_only_for_change`: `CHECK ((kind = 'change') = (changes IS NOT NULL))`.
-- `request_extra_only_for_extra_work`: `CHECK ((kind = 'extra_work') = (extra_work IS NOT NULL))`.
 Индексы: `(organization, status, -created_at, -id)`, `(author, status)`, `(order, status)`.
 
 ---
@@ -372,9 +370,9 @@ Organization ─┬─< User ─┬─< Device
               │         └─< OtpChallenge
               ├─< District
               ├─< Contact ─< ContactPhone
-              ├─< Order >── District, Contact, Conversation?, User(assignee), User(created_by), Order(parent)?
+              ├─< Order >── District, Contact, Conversation?, User(assignee), User(created_by)
               │     ├─< OrderTransition >── OrderRequest?
-              │     └─< OrderRequest >── User(author), User(resolved_by)?, Order(result)?
+              │     └─< OrderRequest >── User(author), User(resolved_by)?
               ├─< Event
               └─< WhatsAppInstance ─< InboundWebhook
                         └─< Conversation >── Contact?
