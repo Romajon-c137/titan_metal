@@ -18,8 +18,19 @@ class MoreScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.l),
         children: [
-          _ProfileCard(name: me?.fullName ?? '', phone: me?.phone ?? '', role: session.isAdmin ? 'Администратор' : 'Сотрудник'),
+          _ProfileCard(
+              name: me?.fullName ?? '',
+              phone: me?.phone ?? '',
+              role: session.isAdmin ? 'Администратор' : 'Сотрудник'),
           const SizedBox(height: AppSpacing.m),
+          if (session.isAdmin)
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: const Text('Администрирование'),
+              subtitle: const Text('Компания, сотрудники и доступы'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.administration),
+            ),
           if (session.isAdmin)
             ListTile(
               leading: const Icon(Icons.people_outline),
@@ -31,13 +42,20 @@ class MoreScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: const Text('О приложении'),
-            subtitle: const Text('Custom Messenger v0.1.0 · demo'),
-            onTap: () {},
+            subtitle: const Text('Titan Metal v1.1.1'),
+            onTap: () => showAboutDialog(
+                context: context,
+                applicationName: 'Titan Metal',
+                applicationVersion: '1.1.1',
+                children: const [
+                  Text('CRM компании: клиенты, звонки, WhatsApp и заказы.')
+                ]),
           ),
           const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.logout, color: AppColors.danger),
-            title: const Text('Выйти', style: TextStyle(color: AppColors.danger)),
+            title:
+                const Text('Выйти', style: TextStyle(color: AppColors.danger)),
             onTap: () => ref.read(sessionControllerProvider.notifier).signOut(),
           ),
         ],
@@ -47,7 +65,8 @@ class MoreScreen extends ConsumerWidget {
 }
 
 class _ProfileCard extends StatelessWidget {
-  const _ProfileCard({required this.name, required this.phone, required this.role});
+  const _ProfileCard(
+      {required this.name, required this.phone, required this.role});
   final String name;
   final String phone;
   final String role;
@@ -65,7 +84,10 @@ class _ProfileCard extends StatelessWidget {
                 radius: 26,
                 backgroundColor: AppColors.primarySoft,
                 child: Text(name.isEmpty ? '?' : name.characters.first,
-                    style: const TextStyle(color: AppColors.primary, fontSize: 22, fontWeight: FontWeight.w700)),
+                    style: const TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700)),
               ),
               const SizedBox(width: AppSpacing.m),
               Expanded(
@@ -73,7 +95,8 @@ class _ProfileCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(name, style: Theme.of(context).textTheme.titleLarge),
-                    Text('$phone · $role', style: Theme.of(context).textTheme.bodyMedium),
+                    Text('$phone · $role',
+                        style: Theme.of(context).textTheme.bodyMedium),
                   ],
                 ),
               ),

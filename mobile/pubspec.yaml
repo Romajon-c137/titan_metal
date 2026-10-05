@@ -1,13 +1,20 @@
 name: custom_messenger
-description: Custom Messenger CRM — Flutter клиент.
+description: Titan Metal CRM — Flutter клиент.
 publish_to: none
-version: 0.1.0+1
+version: 1.1.1+4014
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
   flutter: ">=3.24.0"
 
 dependencies:
+  record: 5.2.1
+  record_android: 1.3.3
+  record_platform_interface: 1.2.0
+  audioplayers: ^6.1.0
+  geolocator: 13.0.2
+  geolocator_android: 4.6.1
+  mime: ^1.0.6
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -17,14 +24,30 @@ dependencies:
   dio: ^5.7.0
   flutter_secure_storage: ^9.2.2
   intl: ^0.19.0
-  google_fonts: ^6.2.1
-  collection: ^1.18.0
   uuid: ^4.5.1
+  image_picker: ^1.1.2
+  cached_network_image: ^3.4.1
+  url_launcher: ^6.3.1
+  file_picker: ^8.1.2
+  path_provider: ^2.1.4
+  http_parser: ^4.0.2
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/Rubik-OFL.txt
+    - assets/fonts/Nunito-OFL.txt
+  fonts:
+    - family: Rubik
+      fonts:
+        - asset: assets/fonts/Rubik.ttf
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito.ttf

@@ -1,0 +1,125 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Organization, User
+from apps.contacts.services import create_contact
+
+from .models import Call
+from .services import import_cdr_rows, normalize_client_phone
+
+
+def inbound_rows(recording=""):
+    base = {
+        "calldate": "2026-10-05 12:59:17",
+        "src": "550939366",
+        "dst": "s",
+        "dcontext": "sticky-inbound",
+        "dstchannel": "",
+        "duration": 12,
+        "billsec": 0,
+        "disposition": "FAILED",
+        "uniqueid": "1791183556.1907",
+        "linkedid": "1791183556.1907",
+        "recordingfile": recording,
+        "cnum": "550939366",
+        "outbound_cnum": "",
+        "sequence": 1,
+    }
+    answered = {
+        **base,
+        "dst": "202",
+        "dstchannel": "PJSIP/202-000000a0",
+        "duration": 28,
+        "billsec": 19,
+        "disposition": "ANSWERED",
+        "uniqueid": "1791183556.1908",
+        "sequence": 2,
+    }
+    return [base, answered]
+
+
+class CallImportTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="Titan", slug="titan-calls")
+        self.admin = User.objects.create_user(
+            "+996700000001", organization=self.org, role="admin"
+        )
+        self.employee = User.objects.create_user(
+            "+996700000002", organization=self.org, role="employee", pbx_extension="202"
+        )
+        self.other = User.objects.create_user(
+            "+996700000003", organization=self.org, role="employee", pbx_extension="203"
+        )
+
+    def test_phone_normalization(self):
+        self.assertEqual(normalize_client_phone("0550 939 366"), "996550939366")
+        self.assertEqual(normalize_client_phone("550939366"), "996550939366")
+        self.assertEqual(normalize_client_phone("+996550939366"), "996550939366")
+
+    def test_linked_rows_become_one_call_and_resync_is_idempotent(self):
+        contact = create_contact(
+            actor=self.admin, display_name="Клиент", phone="+996550939366"
+        )
+        self.assertEqual(import_cdr_rows(organization=self.org, rows=inbound_rows()), 1)
+        self.assertEqual(import_cdr_rows(organization=self.org, rows=inbound_rows()), 1)
+        self.assertEqual(Call.objects.count(), 1)
+        call = Call.objects.get()
+        self.assertEqual(call.direction, "incoming")
+        self.assertEqual(call.status, "answered")
+        self.assertEqual(call.billsec, 19)
+        self.assertEqual(call.employee, self.employee)
+        self.assertEqual(call.contact, contact)
+
+    def test_only_administrator_can_open_calls(self):
+        import_cdr_rows(organization=self.org, rows=inbound_rows())
+        client = APIClient()
+        client.force_authenticate(self.employee)
+        self.assertEqual(client.get("/api/v1/calls").status_code, 403)
+        client.force_authenticate(self.admin)
+        self.assertEqual(
+            client.get("/api/v1/calls").json()["results"][0]["employee_extension"],
+            "202",
+        )
+
+    def test_recording_supports_range_and_denies_other_employee(self):
+        with TemporaryDirectory() as directory:
+            relative = Path("2026/10/05/test.wav")
+            path = Path(directory, relative)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"0123456789")
+            with override_settings(PBX_RECORDINGS_ROOT=directory):
+                import_cdr_rows(
+                    organization=self.org, rows=inbound_rows(recording="test.wav")
+                )
+                call = Call.objects.get()
+                client = APIClient()
+                client.force_authenticate(self.admin)
+                ticket = client.post(
+                    f"/api/v1/calls/{call.id}/recording-ticket"
+                ).json()["url"]
+                token = ticket.split("token=", 1)[1]
+                response = client.get(
+                    f"/api/v1/calls/{call.id}/recording?token={token}", HTTP_RANGE="bytes=2-5"
+                )
+                self.assertEqual(response.status_code, 206)
+                self.assertEqual(b"".join(response.streaming_content), b"2345")
+                self.assertEqual(response["Content-Range"], "bytes 2-5/10")
+                client.force_authenticate(self.employee)
+                self.assertEqual(
+                    client.post(f"/api/v1/calls/{call.id}/recording-ticket").status_code, 403
+                )
+
+    def test_missed_call_does_not_offer_recording(self):
+        rows = inbound_rows(recording="test.wav")[:1]
+        import_cdr_rows(organization=self.org, rows=rows)
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        call = Call.objects.get()
+        self.assertFalse(client.get("/api/v1/calls").json()["results"][0]["recording_available"])
+        self.assertEqual(
+            client.post(f"/api/v1/calls/{call.id}/recording-ticket").status_code,
+            404,
+        )

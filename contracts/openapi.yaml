@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
   title: Custom Messenger CRM API
-  version: 1.0.0-draft.3
+  version: 1.0.0-draft.4
   description: |
     Контракт между Django backend и клиентами (Flutter, Next.js).
     Покрывает фазы 1–3: auth, справочники, контакты, заказы, realtime.
-    Чаты (фаза 6) добавляются отдельной версией контракта.
+    Чаты: сообщения, вложения, ответы, редактирование и удаление (ADR-0020).
 
     Общие правила — docs/architecture/04-api-conventions.md.
     - Ошибки: application/problem+json, клиенты ветвятся только по `code`.
@@ -35,6 +35,325 @@ tags:
   - name: health
 
 paths:
+  /api/v1/conversations/{id}/call-target:
+    get:
+      tags: [chats]
+      description: Explicit call action. Returns the client number for PortSIP; employee must have an active order granting access to this conversation. Private chats only. Not cached.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Client phone number for an external PortSIP call
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone]
+                properties:
+                  phone: {type: string, pattern: '^\+[1-9][0-9]{6,14}$'}
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /api/v1/administration/overview:
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+  /api/v1/administration/company:
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+    patch:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/administration/team:
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+    post:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/administration/team/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+    patch:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/administration/team/{id}/revoke:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    post:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+  /api/v1/administration/districts:
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+    post:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/administration/districts/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    patch:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/administration/audit:
+    get:
+      tags:
+      - administration
+      description: Administrator only; scoped to the current company.
+      responses:
+        '200':
+          description: Successful operation
+        '403':
+          description: Administrator access required
+  /api/v1/conversations:
+    get:
+      tags: [chats]
+      operationId: conversationList
+      responses:
+        '200':
+          description: Доступные диалоги текущей организации
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results: { type: array, items: { $ref: '#/components/schemas/Conversation' } }
+  /api/v1/conversations/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [chats]
+      operationId: conversationMessages
+      responses:
+        '200':
+          description: Последние 200 сообщений, новые первыми; скрытые для пользователя исключены
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results: { type: array, items: { $ref: '#/components/schemas/ChatMessage' } }
+    post:
+      tags: [chats]
+      operationId: sendChatMessage
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, maxLength: 4096 }
+                quoted_message_id: { type: integer, minimum: 1 }
+                client_message_id: { type: string, format: uuid }
+                contact_id: { type: integer, minimum: 1 }
+                forward_message_id: { type: integer, minimum: 1 }
+                poll_question: { type: string, maxLength: 255 }
+                poll_options: { type: array, minItems: 2, maxItems: 12, uniqueItems: true, items: { type: string, maxLength: 100 } }
+                multiple_answers: { type: boolean, default: false }
+                latitude: { type: number, minimum: -90, maximum: 90 }
+                longitude: { type: number, minimum: -180, maximum: 180 }
+                location_name: { type: string, maxLength: 200 }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: 'Максимум 15 MiB' }
+                caption: { type: string }
+                voice: { type: string, enum: ['true', 'false'] }
+      responses:
+        '201':
+          description: Сообщение поставлено в очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatMessage' }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/conversations/{id}/messages/{message_id}/{action}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - { name: message_id, in: path, required: true, schema: { type: integer } }
+      - { name: action, in: path, required: true, schema: { type: string, enum: [edit, delete, hide, retry] } }
+    post:
+      tags: [chats]
+      operationId: chatMessageAction
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { text: { type: string, maxLength: 4096 } } }
+      responses:
+        '202':
+          description: hide выполнено для аккаунта CRM; edit/delete ожидает подтверждения WhatsApp; retry повторяет только явно неотправленное сообщение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatMessage' }
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/conversations/{id}/read:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [chats]
+      operationId: markConversationRead
+      responses:
+        '204': { description: Счётчик непрочитанных сброшен после проверки доступа }
+  /api/v1/conversations/{id}/contact:
+    post:
+      tags: [contacts]
+      operationId: contactFromConversation
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Контакт клиента личного чата; существующий номер используется повторно
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/conversations/{id}/location:
+    get:
+      tags: [chats]
+      operationId: latestConversationLocation
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Последняя входящая геопозиция клиента из всей истории чата, исключая удалённые и скрытые сообщения
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location:
+                    anyOf:
+                      - $ref: '#/components/schemas/ChatMessage'
+                      - type: 'null'
+        default: { $ref: '#/components/responses/Problem' }
   /healthz:
     get:
       tags: [health]
@@ -283,6 +602,29 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
 
   /api/v1/contacts/{id}:
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name: { type: string, minLength: 1, maxLength: 120 }
+                note: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: Сохранённое имя имеет приоритет над именем профиля WhatsApp
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        default: { $ref: '#/components/responses/Problem' }
     get:
       tags: [contacts]
       operationId: getContact
@@ -633,10 +975,10 @@ paths:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CommentBody' }
+            schema: { $ref: '#/components/schemas/SubmitBody' }
       responses:
         '200':
           description: Отправлен на проверку
@@ -809,6 +1151,45 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    Conversation:
+      type: object
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        connection_state: { type: string }
+        last_message_preview: { type: string }
+        last_message_at: { type: [string, 'null'], format: date-time }
+        unread_count: { type: integer }
+        contact_id: { type: [integer, 'null'] }
+    ChatMessage:
+      type: object
+      properties:
+        id: { type: integer }
+        call_status: { type: [string, 'null'], enum: [missed, answered, null], description: Статус входящего звонка WhatsApp для type=call }
+        sender_full_name: { type: [string, 'null'], description: Внутреннее имя сотрудника, отправившего сообщение }
+        direction: { type: string, enum: ['in', 'out'] }
+        type: { type: string }
+        text: { type: string }
+        status: { type: string }
+        provider_timestamp: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        edited_at: { type: [string, 'null'], format: date-time }
+        deleted_at: { type: [string, 'null'], format: date-time }
+        media_url: { type: [string, 'null'], description: Подписанная ссылка на локальное медиа действует 10 минут }
+        quoted_text: { type: [string, 'null'] }
+        can_edit: { type: boolean }
+        can_delete: { type: boolean }
+        can_retry: { type: boolean }
+        send_error: { type: [string, 'null'] }
+        action_state:
+          type: [object, 'null']
+          properties:
+            state: { type: string, enum: [pending, processing, accepted, confirmed, failed, unknown] }
+        location_address: { type: [string, 'null'], description: Адрес из геопозиции WhatsApp }
+        latitude: { type: [number, 'null'] }
+        longitude: { type: [number, 'null'] }
+        file_name: { type: [string, 'null'] }
+        size_bytes: { type: [integer, 'null'] }
     Health:
       type: object
       required: [status]
@@ -1072,6 +1453,9 @@ components:
         - last_return_reason
         - is_extra
         - pending_request_kinds
+        - total_amount
+        - advance_amount
+        - employee_amount
       properties:
         id: { type: integer, format: int64 }
         number: { type: integer, format: int64, examples: [1054] }
@@ -1123,6 +1507,22 @@ components:
           description: '[full] Дополнительный заказ, выданный сверх лимита по запросу extra_order.'
         pending_request_kinds:
           description: 'full — все ожидающие запросы по заказу; limited — только свои (например, ["extra_order"] = «запрос отправлен»).'
+        final_amount:
+          type: [integer, 'null']
+          minimum: 0
+          description: Actual final project price reported by the assignee; separate from initial quote.
+        total_amount:
+          type: [integer, 'null']
+          minimum: 0
+          description: '[full/admin] Итоговая сумма клиента в сомах (ADR-0018).'
+        advance_amount:
+          type: [integer, 'null']
+          minimum: 0
+          description: '[full/admin] Аванс от клиента.'
+        employee_amount:
+          type: [integer, 'null']
+          minimum: 0
+          description: '[full] Сумма к выплате исполнителю. Единственное денежное поле, видимое сотруднику.'
           oneOf:
             - type: array
               items: { $ref: '#/components/schemas/OrderRequestKind' }
@@ -1237,6 +1637,9 @@ components:
         address: { type: string, minLength: 3, maxLength: 300 }
         contact_id: { type: integer, format: int64 }
         conversation_id: { type: [integer, 'null'], format: int64 }
+        total_amount: { type: integer, minimum: 0, default: 0 }
+        advance_amount: { type: integer, minimum: 0, default: 0 }
+        employee_amount: { type: integer, minimum: 0, default: 0 }
 
     OrderEdit:
       type: object
@@ -1250,7 +1653,17 @@ components:
         address: { type: string, minLength: 3, maxLength: 300 }
         contact_id: { type: integer, format: int64 }
         conversation_id: { type: [integer, 'null'], format: int64 }
+        total_amount: { type: integer, minimum: 0 }
+        advance_amount: { type: integer, minimum: 0 }
+        employee_amount: { type: integer, minimum: 0 }
 
+    SubmitBody:
+      type: object
+      required: [final_amount]
+      properties:
+        final_amount: { type: integer, minimum: 0, maximum: 2147483647 }
+        report_ids: { type: array, items: { type: integer, minimum: 1 } }
+        comment: { type: string, maxLength: 500 }
     CommentBody:
       type: object
       properties:

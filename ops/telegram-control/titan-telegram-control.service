@@ -1,0 +1,19 @@
+[Unit]
+Description=Titan Metal private Telegram control
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/crm/telegram-control
+EnvironmentFile=/opt/crm/telegram-control/secrets.env
+ExecStart=/usr/bin/python3 /opt/crm/telegram-control/bot.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+TimeoutStopSec=650
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

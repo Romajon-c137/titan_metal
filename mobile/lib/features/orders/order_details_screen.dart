@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 
 import '../../app/router.dart';
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/money_field.dart';
 import '../../design_system/widgets/status_badge.dart';
 import '../order_requests/create_request_sheet.dart';
 import 'assign_sheet.dart';
+import 'attachments_section.dart';
+import 'submit_report_screen.dart';
+import 'create_order_screen.dart';
 
 class OrderDetailsScreen extends ConsumerStatefulWidget {
   const OrderDetailsScreen({super.key, required this.orderId});
@@ -32,21 +36,24 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
   }
 
   void _load() {
-    _future = ref.read(fakeBackendProvider).getOrder(widget.orderId);
+    _future = ref.read(backendProvider).getOrder(widget.orderId);
     setState(() {});
   }
 
-  Future<void> _handle(Future<Order> Function() action, {String? successMessage}) async {
+  Future<void> _handle(Future<Order> Function() action,
+      {String? successMessage}) async {
     try {
       await action();
       if (!mounted) return;
       if (successMessage != null) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(successMessage)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(successMessage)));
       }
       _load();
     } on Problem catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.userMessage)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.userMessage)));
     }
   }
 
@@ -56,11 +63,17 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
       builder: (_) => _ReturnDialog(),
     );
     if (res == null) return;
-    _handle(() => ref.read(fakeBackendProvider).returnOrder(id: id, reason: res.reason, toPool: res.toPool),
-        successMessage: res.toPool ? 'Вернули в общий список' : 'Вернули исполнителю');
+    _handle(
+        () => ref
+            .read(backendProvider)
+            .returnOrder(id: id, reason: res.reason, toPool: res.toPool),
+        successMessage:
+            res.toPool ? 'Вернули в общий список' : 'Вернули исполнителю');
   }
 
-  Future<void> _reason(BuildContext ctx, {required String title, required Future<void> Function(String reason) run}) async {
+  Future<void> _reason(BuildContext ctx,
+      {required String title,
+      required Future<void> Function(String reason) run}) async {
     final controller = TextEditingController();
     final ok = await showDialog<bool>(
       context: ctx,
@@ -72,8 +85,12 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
           decoration: const InputDecoration(hintText: 'Опишите причину'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Отмена')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Подтвердить')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Подтвердить')),
         ],
       ),
     );
@@ -84,65 +101,110 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(fakeBackendChangesProvider);
-    final backend = ref.watch(fakeBackendProvider);
+    ref.watch(backendChangesProvider);
+    final backend = ref.watch(backendProvider);
     final session = ref.watch(sessionControllerProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Заказ')),
+      appBar: AppBar(title: const Text('Заказ'), actions: [
+        IconButton(
+            tooltip: 'Обновить заказ',
+            onPressed: _load,
+            icon: const Icon(Icons.refresh))
+      ]),
       body: FutureBuilder<Order>(
         future: _future,
         builder: (ctx, snap) {
-          if (snap.connectionState != ConnectionState.done) return const AppLoader();
-          if (snap.hasError) return AppErrorView(message: (snap.error as Problem).userMessage);
+          if (snap.connectionState != ConnectionState.done)
+            return const AppLoader();
+          if (snap.hasError)
+            return AppErrorView(message: (snap.error as Problem).userMessage);
           final order = snap.data!;
-          return ListView(
-            padding: const EdgeInsets.all(AppSpacing.l),
-            children: [
-              _Header(order: order),
-              const SizedBox(height: AppSpacing.l),
-              if (order.isFull) _FullBody(order: order) else _LimitedBody(order: order),
-              const SizedBox(height: AppSpacing.xl),
-              _ActionsBar(
-                order: order,
-                onTake: () => _handle(() => backend.takeOrder(order.id), successMessage: 'Заказ взят в работу'),
-                onAssign: () async {
-                  final id = await showModalBottomSheet<int>(
-                    context: context,
-                    isScrollControlled: true,
-                    builder: (_) => AssignSheet(order: order),
-                  );
-                  if (id != null) {
-                    _handle(() => backend.assignOrder(id: order.id, assigneeId: id),
-                        successMessage: 'Заказ назначен');
-                  }
-                },
-                onUnassign: () => _reason(context, title: 'Снять сотрудника', run: (r) async {
-                  await _handle(() => backend.unassignOrder(id: order.id, reason: r), successMessage: 'Сотрудник снят');
-                }),
-                onSubmit: () => _handle(() => backend.submitOrder(id: order.id), successMessage: 'Отправлено на проверку'),
-                onApprove: () => _handle(() => backend.approveOrder(id: order.id), successMessage: 'Заказ одобрен'),
-                onReturn: () => _return(order.id, order),
-                onCancel: () => _reason(context, title: 'Отменить заказ', run: (r) async {
-                  await _handle(() => backend.cancelOrder(id: order.id, reason: r), successMessage: 'Заказ отменён');
-                }),
-                onEdit: () {
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(const SnackBar(content: Text('Редактирование появится в следующей итерации')));
-                },
-                onRequest: (kind) async {
-                  final result = await context.push<bool>(
-                    '${AppRoutes.requests}/new',
-                    extra: CreateRequestArgs(order: order, kind: kind),
-                  );
-                  if (result == true) _load();
-                },
-              ),
-              const SizedBox(height: AppSpacing.xl),
-              if (session.isAdmin && order.isFull)
-                Text('Создан ${DateFormat('dd.MM.yyyy HH:mm').format(order.createdAt)} · ${order.createdBy?.fullName ?? '-'}',
-                    style: Theme.of(context).textTheme.bodySmall),
-            ],
-          );
+          return SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Center(
+                  child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _Header(order: order),
+                          const SizedBox(height: AppSpacing.l),
+                          if (order.isFull)
+                            _FullBody(order: order)
+                          else
+                            _LimitedBody(order: order),
+                          const SizedBox(height: AppSpacing.xl),
+                          _DetailSection(
+                              title: 'Действия',
+                              icon: Icons.touch_app_outlined,
+                              child: _ActionsBar(
+                                order: order,
+                                onTake: () => _handle(
+                                    () => backend.takeOrder(order.id),
+                                    successMessage: 'Заказ взят в работу'),
+                                onAssign: () async {
+                                  final id = await showModalBottomSheet<int>(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    builder: (_) => AssignSheet(order: order),
+                                  );
+                                  if (id != null) {
+                                    _handle(
+                                        () => backend.assignOrder(
+                                            id: order.id, assigneeId: id),
+                                        successMessage: 'Заказ назначен');
+                                  }
+                                },
+                                onUnassign: () => _reason(context,
+                                    title: 'Снять сотрудника', run: (r) async {
+                                  await _handle(
+                                      () => backend.unassignOrder(
+                                          id: order.id, reason: r),
+                                      successMessage: 'Сотрудник снят');
+                                }),
+                                onSubmit: () async {
+                                  final ok =
+                                      await Navigator.of(context).push<bool>(
+                                    MaterialPageRoute(
+                                        builder: (_) => SubmitReportScreen(
+                                            orderId: order.id)),
+                                  );
+                                  if (ok == true) _load();
+                                },
+                                onApprove: () => _handle(
+                                    () => backend.approveOrder(id: order.id),
+                                    successMessage: 'Заказ одобрен'),
+                                onReturn: () => _return(order.id, order),
+                                onCancel: () => _reason(context,
+                                    title: 'Отменить заказ', run: (r) async {
+                                  await _handle(
+                                      () => backend.cancelOrder(
+                                          id: order.id, reason: r),
+                                      successMessage: 'Заказ отменён');
+                                }),
+                                onEdit: () async {
+                                  await Navigator.of(context).push<bool>(
+                                      MaterialPageRoute(
+                                          builder: (_) =>
+                                              CreateOrderScreen(order: order)));
+                                  if (mounted) _load();
+                                },
+                                onRequest: (kind) async {
+                                  final result = await context.push<bool>(
+                                    '${AppRoutes.requests}/new',
+                                    extra: CreateRequestArgs(
+                                        order: order, kind: kind),
+                                  );
+                                  if (result == true) _load();
+                                },
+                              )),
+                          const SizedBox(height: AppSpacing.xl),
+                          if (session.isAdmin && order.isFull)
+                            Text(
+                                'Создан ${DateFormat('dd.MM.yyyy HH:mm').format(order.createdAt)} · ${order.createdBy?.fullName ?? '-'}',
+                                style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ))));
         },
       ),
     );
@@ -162,33 +224,72 @@ class _Header extends StatelessWidget {
       OrderStatus.completed => BadgeTone.success,
       OrderStatus.cancelled => BadgeTone.danger,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text('Заказ #${order.number}', style: text.labelMedium),
-            const SizedBox(width: 8),
-            StatusBadge(label: order.status.label, tone: tone, dense: true),
-            if (order.isExtra == true) ...[
-              const SizedBox(width: 6),
-              const StatusBadge(label: 'Дополнительный', tone: BadgeTone.warning, dense: true),
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side:
+              BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
+      child: Padding(
+          padding: const EdgeInsets.all(20),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Заказ №${order.number}', style: text.labelLarge),
+                  StatusBadge(
+                      label: order.status.label, tone: tone, dense: true),
+                  if (order.isExtra == true)
+                    const StatusBadge(
+                        label: 'Дополнительный',
+                        tone: BadgeTone.warning,
+                        dense: true),
+                ]),
+            const SizedBox(height: 16),
+            Text(order.title, style: text.headlineSmall),
+            if (!order.isFull) ...[
+              const SizedBox(height: 12),
+              Text('Район: ${order.district.name}', style: text.bodyMedium)
             ],
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(order.title, style: text.headlineMedium),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const Icon(Icons.place_outlined, size: 16, color: AppColors.inkTertiary),
-            const SizedBox(width: 4),
-            Text('Район: ${order.district.name}', style: text.bodyMedium),
-          ],
-        ),
-      ],
+          ])),
     );
   }
+}
+
+class _DetailSection extends StatelessWidget {
+  const _DetailSection(
+      {required this.title, required this.icon, required this.child});
+  final String title;
+  final IconData icon;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Card(
+        margin: const EdgeInsets.only(bottom: 16),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant)),
+        child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Icon(icon,
+                        size: 21, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text(title,
+                            style: Theme.of(context).textTheme.titleMedium))
+                  ]),
+                  const SizedBox(height: 16),
+                  child,
+                ])),
+      );
 }
 
 class _LimitedBody extends StatelessWidget {
@@ -209,7 +310,10 @@ class _LimitedBody extends StatelessWidget {
           Expanded(
             child: Text(
               'Полные данные, адрес и контакт клиента появятся после того, как вы возьмёте заказ.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.primary),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(color: AppColors.primary),
             ),
           ),
         ],
@@ -218,59 +322,138 @@ class _LimitedBody extends StatelessWidget {
   }
 }
 
-class _FullBody extends StatelessWidget {
+class _FullBody extends ConsumerWidget {
   const _FullBody({required this.order});
   final Order order;
   @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = Theme.of(context).textTheme;
+    final admin = ref.watch(sessionControllerProvider).isAdmin;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _DetailSection(
+          title: 'Клиент',
+          icon: Icons.person_outline,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                    child: Text((order.contact?.displayName.isNotEmpty == true
+                            ? order.contact!.displayName
+                            : '?')
+                        .characters
+                        .first)),
+                title: Text(order.contact?.displayName ?? '—',
+                    style: text.titleMedium),
+                subtitle: admin && order.contact?.primaryPhone != null
+                    ? Text(order.contact!.primaryPhone!,
+                        textDirection: TextDirection.ltr)
+                    : null,
+                onTap: admin && order.contact != null
+                    ? () =>
+                        context.push(AppRoutes.contactEdit(order.contact!.id))
+                    : null),
+            if (order.conversationId != null)
+              OutlinedButton.icon(
+                  onPressed: () =>
+                      context.push(AppRoutes.chat(order.conversationId!)),
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Открыть чат')),
+          ])),
+      _DetailSection(
+          title: 'Что нужно сделать',
+          icon: Icons.assignment_outlined,
+          child: SelectableText(
+              (order.description ?? '').isEmpty
+                  ? 'Дополнительного описания нет'
+                  : order.description!,
+              style: text.bodyLarge)),
+      _DetailSection(
+          title: 'Где выполнить',
+          icon: Icons.location_on_outlined,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(order.district.name, style: text.labelLarge),
+            const SizedBox(height: 8),
+            SelectableText(order.address ?? '—', style: text.bodyLarge),
+          ])),
+      _DetailSection(
+          title: 'Исполнитель',
+          icon: Icons.engineering_outlined,
+          child: Text(order.assignee?.fullName ?? 'Ещё не назначен',
+              style: text.bodyLarge)),
+      _DetailSection(
+          title: 'Фотографии',
+          icon: Icons.photo_library_outlined,
+          child: AttachmentsSection(
+              orderId: order.id,
+              canEdit: admin || order.status == OrderStatus.inProgress)),
+      if (order.status == OrderStatus.review ||
+          order.status == OrderStatus.completed)
+        _DetailSection(
+            title: 'Фотоотчёт',
+            icon: Icons.fact_check_outlined,
+            child: AttachmentsSection(
+                orderId: order.id, canEdit: false, reportsOnly: true)),
+      Card(
+          margin: const EdgeInsets.only(bottom: 16),
+          child: ExpansionTile(
+            leading: Icon(Icons.payments_outlined,
+                color: Theme.of(context).colorScheme.primary),
+            title: const Text('Стоимость и оплата'),
+            childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+            children: [_FinanceSection(order: order)],
+          )),
+      if ((order.lastReturnReason ?? '').isNotEmpty)
+        _DetailSection(
+            title: 'Причина возврата',
+            icon: Icons.undo,
+            child: Text(order.lastReturnReason!, style: text.bodyLarge)),
+    ]);
+  }
+}
+
+class _FinanceSection extends StatelessWidget {
+  const _FinanceSection({required this.order});
+  final Order order;
+
+  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final showAll = order.totalAmount != null; // admin
+    final rows = <(String, int?)>[
+      if (showAll) ('Стоимость заказа', order.totalAmount),
+      if (order.finalAmount != null) ('Окончательная сумма', order.finalAmount),
+      if (showAll) ('Аванс', order.advanceAmount),
+      ('Сумма сотрудника', order.employeeAmount),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if ((order.description ?? '').isNotEmpty) ...[
-          Text('Описание', style: text.labelLarge),
-          const SizedBox(height: 4),
-          Text(order.description!, style: text.bodyLarge),
-          const SizedBox(height: AppSpacing.m),
-        ],
-        Text('Адрес', style: text.labelLarge),
-        const SizedBox(height: 4),
-        Text(order.address ?? '—', style: text.bodyLarge),
-        const SizedBox(height: AppSpacing.m),
-        Text('Клиент', style: text.labelLarge),
-        const SizedBox(height: 4),
+        Text('Финансы', style: text.labelLarge),
+        const SizedBox(height: 6),
         Card(
-          child: ListTile(
-            leading: const CircleAvatar(
-              backgroundColor: AppColors.surface2,
-              child: Icon(Icons.person_outline, color: AppColors.inkSecondary),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.l, vertical: AppSpacing.m),
+            child: Column(
+              children: [
+                for (final r in rows) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(r.$1, style: text.bodyMedium)),
+                        Text(formatMoney(r.$2 ?? 0), style: text.titleMedium),
+                      ],
+                    ),
+                  ),
+                  if (r != rows.last) const Divider(height: 1),
+                ],
+              ],
             ),
-            title: Text(order.contact?.displayName ?? '—'),
-            subtitle: Text(order.contact?.primaryPhone ?? ''),
-            trailing: order.conversationId != null
-                ? IconButton(
-                    icon: const Icon(Icons.chat_bubble_outline),
-                    onPressed: () => context.push(AppRoutes.chat(order.conversationId!)),
-                  )
-                : null,
           ),
         ),
-        const SizedBox(height: AppSpacing.m),
-        Text('Исполнитель', style: text.labelLarge),
-        const SizedBox(height: 4),
-        Text(order.assignee?.fullName ?? 'Ещё не назначен', style: text.bodyLarge),
-        if ((order.lastReturnReason ?? '').isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.m),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: AppColors.warningSoft, borderRadius: BorderRadius.circular(AppRadii.medium)),
-            child: Row(children: [
-              const Icon(Icons.undo, color: AppColors.warning),
-              const SizedBox(width: 8),
-              Expanded(child: Text('Возврат: ${order.lastReturnReason!}', style: text.bodyMedium)),
-            ]),
-          ),
-        ],
       ],
     );
   }
@@ -306,33 +489,72 @@ class _ActionsBar extends StatelessWidget {
     for (final action in order.allowedActions) {
       switch (action) {
         case OrderAction.take:
-          children.add(FilledButton.icon(onPressed: onTake, icon: const Icon(Icons.play_arrow), label: const Text('Взять заказ')));
+          children.add(FilledButton.icon(
+              onPressed: onTake,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Взять заказ')));
         case OrderAction.assign:
-          children.add(OutlinedButton.icon(onPressed: onAssign, icon: const Icon(Icons.person_add_alt), label: const Text('Назначить')));
+          children.add(OutlinedButton.icon(
+              onPressed: onAssign,
+              icon: const Icon(Icons.person_add_alt),
+              label: const Text('Назначить')));
         case OrderAction.unassign:
-          children.add(OutlinedButton.icon(onPressed: onUnassign, icon: const Icon(Icons.person_remove_outlined), label: const Text('Снять с заказа')));
+          children.add(OutlinedButton.icon(
+              onPressed: onUnassign,
+              icon: const Icon(Icons.person_remove_outlined),
+              label: const Text('Снять с заказа')));
         case OrderAction.submit:
-          children.add(FilledButton.icon(onPressed: onSubmit, icon: const Icon(Icons.check), label: const Text('Отправить на проверку')));
+          children.add(FilledButton.icon(
+              onPressed: onSubmit,
+              icon: const Icon(Icons.check),
+              label: const Text('Отправить на проверку')));
         case OrderAction.approve:
-          children.add(FilledButton.icon(onPressed: onApprove, icon: const Icon(Icons.check_circle_outline), label: const Text('Одобрить')));
+          children.add(FilledButton.icon(
+              onPressed: onApprove,
+              icon: const Icon(Icons.check_circle_outline),
+              label: const Text('Одобрить')));
         case OrderAction.returnOrder:
-          children.add(OutlinedButton.icon(onPressed: onReturn, icon: const Icon(Icons.undo), label: const Text('Вернуть')));
+          children.add(OutlinedButton.icon(
+              onPressed: onReturn,
+              icon: const Icon(Icons.undo),
+              label: const Text('Вернуть')));
         case OrderAction.cancel:
-          children.add(OutlinedButton.icon(onPressed: onCancel, icon: const Icon(Icons.close), label: const Text('Отменить')));
+          children.add(OutlinedButton.icon(
+              onPressed: onCancel,
+              icon: const Icon(Icons.close),
+              label: const Text('Отменить')));
         case OrderAction.edit:
-          children.add(OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined), label: const Text('Изменить')));
+          children.add(OutlinedButton.icon(
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Изменить')));
         case OrderAction.requestExtraOrder:
-          children.add(FilledButton.icon(onPressed: () => onRequest(RequestKind.extraOrder), icon: const Icon(Icons.add), label: const Text('Запросить дополнительно')));
+          children.add(FilledButton.icon(
+              onPressed: () => onRequest(RequestKind.extraOrder),
+              icon: const Icon(Icons.add),
+              label: const Text('Запросить дополнительно')));
         case OrderAction.requestChange:
-          children.add(OutlinedButton.icon(onPressed: () => onRequest(RequestKind.change), icon: const Icon(Icons.edit_outlined), label: const Text('Запросить изменение')));
+          children.add(OutlinedButton.icon(
+              onPressed: () => onRequest(RequestKind.change),
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Запросить изменение')));
         case OrderAction.requestCancel:
-          children.add(OutlinedButton.icon(onPressed: () => onRequest(RequestKind.cancel), icon: const Icon(Icons.cancel_outlined), label: const Text('Запросить отмену')));
+          children.add(OutlinedButton.icon(
+              onPressed: () => onRequest(RequestKind.cancel),
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Запросить отмену')));
         case OrderAction.requestRelease:
-          children.add(OutlinedButton.icon(onPressed: () => onRequest(RequestKind.release), icon: const Icon(Icons.exit_to_app), label: const Text('Снять меня с заказа')));
+          children.add(OutlinedButton.icon(
+              onPressed: () => onRequest(RequestKind.release),
+              icon: const Icon(Icons.exit_to_app),
+              label: const Text('Снять меня с заказа')));
       }
     }
     if (children.isEmpty) return const SizedBox.shrink();
-    return Wrap(spacing: 10, runSpacing: 10, children: children);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final child in children)
+        Padding(padding: const EdgeInsets.only(bottom: 10), child: child)
+    ]);
   }
 }
 
@@ -352,11 +574,15 @@ class _ReturnDialogState extends State<_ReturnDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(controller: _reason, maxLines: 3, decoration: const InputDecoration(hintText: 'Причина возврата')),
+          TextField(
+              controller: _reason,
+              maxLines: 3,
+              decoration: const InputDecoration(hintText: 'Причина возврата')),
           const SizedBox(height: 8),
           SwitchListTile.adaptive(
             title: const Text('Вернуть в общий список'),
-            subtitle: const Text('Заказ снова станет доступен всем сотрудникам'),
+            subtitle:
+                const Text('Заказ снова станет доступен всем сотрудникам'),
             value: _toPool,
             onChanged: (v) => setState(() => _toPool = v),
             contentPadding: EdgeInsets.zero,
@@ -364,11 +590,14 @@ class _ReturnDialogState extends State<_ReturnDialog> {
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Отмена')),
         FilledButton(
           onPressed: () {
             if (_reason.text.trim().length < 3) return;
-            Navigator.of(context).pop((reason: _reason.text.trim(), toPool: _toPool));
+            Navigator.of(context)
+                .pop((reason: _reason.text.trim(), toPool: _toPool));
           },
           child: const Text('Вернуть'),
         ),

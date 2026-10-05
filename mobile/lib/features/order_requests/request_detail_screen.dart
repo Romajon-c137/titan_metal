@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
@@ -60,13 +59,13 @@ class _DetailState extends ConsumerState<_Detail> {
   }
 
   void _load() {
-    _future = ref.read(fakeBackendProvider).getRequest(widget.id);
+    _future = ref.read(backendProvider).getRequest(widget.id);
     setState(() {});
   }
 
   Future<void> _approve(OrderRequest r) async {
     try {
-      await ref.read(fakeBackendProvider).approveRequest(r.id);
+      await ref.read(backendProvider).approveRequest(r.id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Запрос одобрен')));
       _load();
@@ -91,7 +90,7 @@ class _DetailState extends ConsumerState<_Detail> {
     );
     if (ok != true || controller.text.trim().length < 3) return;
     try {
-      await ref.read(fakeBackendProvider).rejectRequest(r.id, reason: controller.text.trim());
+      await ref.read(backendProvider).rejectRequest(r.id, reason: controller.text.trim());
       _load();
     } on Problem catch (e) {
       if (!mounted) return;
@@ -101,7 +100,7 @@ class _DetailState extends ConsumerState<_Detail> {
 
   Future<void> _withdraw(OrderRequest r) async {
     try {
-      await ref.read(fakeBackendProvider).withdrawRequest(r.id);
+      await ref.read(backendProvider).withdrawRequest(r.id);
       _load();
     } on Problem catch (e) {
       if (!mounted) return;

@@ -3,12 +3,90 @@ import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../errors/problem.dart';
-import '../models/models.dart';
+import 'package:custom_messenger/core/data/backend.dart';
+import 'package:custom_messenger/core/errors/problem.dart';
+import 'package:custom_messenger/core/models/models.dart';
 
 /// In-memory реализация всех правил из docs/architecture/03-orders.md.
 /// Задача одна: приложение должно полноценно работать без backend.
-class FakeBackend {
+class FakeBackend implements Backend {
+  @override
+  Future<List<CallRecord>> calls(
+          {String? query,
+          String? direction,
+          String? status,
+          DateTime? from,
+          DateTime? to}) async =>
+      const [];
+
+  @override
+  Future<String> callRecordingUrl(int callId) async =>
+      throw UnsupportedError('Use call recording test fixture');
+
+  @override
+  Future<WhatsAppCheckResult> checkWhatsApp(String phone) async =>
+      WhatsAppCheckResult(
+          phone: phone, availability: WhatsAppAvailability.available);
+
+  @override
+  Future<String> chatCallTarget(int conversationId) async =>
+      throw UnsupportedError('Use call test fixture');
+
+  @override
+  Future<Contact> createContact(
+          {required String displayName,
+          required String phone,
+          String note = '',
+          bool createWhatsappChat = false}) async =>
+      throw UnsupportedError('Use contact creation test fixture');
+
+  @override
+  Future<Map<String, dynamic>> administrationRead(String path) async =>
+      throw UnsupportedError('Use administration test fixture');
+  @override
+  Future<Map<String, dynamic>> administrationWrite(
+          String path, Map<String, dynamic> fields,
+          {bool create = false}) async =>
+      throw UnsupportedError('Use administration test fixture');
+
+  @override
+  Future<OrderAttachment> uploadOrderAttachment(
+          {required int orderId,
+          required String filePath,
+          String kind = 'photo'}) async =>
+      throw UnsupportedError('Use a photo test fixture');
+
+  @override
+  Future<ChatMessage?> latestChatLocation(int conversationId) async {
+    final list = (await messagesFor(conversationId))
+        .where(
+            (m) => m.isLocation && m.direction == 'in' && m.deletedAt == null)
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list.isEmpty ? null : list.first;
+  }
+
+  @override
+  Future<Contact> getContact(int id) async =>
+      _contacts.firstWhere((c) => c.id == id);
+  @override
+  Future<Contact> contactFromChat(int conversationId) async => getContact(
+      _conversations.firstWhere((c) => c.id == conversationId).contactId!);
+  @override
+  Future<Contact> saveContact(
+      {required int id, required String displayName, String note = ''}) async {
+    final old = await getContact(id);
+    final updated = Contact(
+        id: id,
+        displayName: displayName,
+        note: note,
+        phones: old.phones,
+        createdAt: old.createdAt);
+    _contacts[_contacts.indexWhere((c) => c.id == id)] = updated;
+    _emit();
+    return updated;
+  }
+
   FakeBackend() {
     _seed();
   }
@@ -50,9 +128,21 @@ class FakeBackend {
       District(id: 3, name: 'Ноокат'),
       District(id: 4, name: 'Пуш'),
     ]);
-    final admin = _addUser(fullName: 'Айнура Рахимова', phone: '+996700000001', role: Role.admin, password: 'admin1234');
-    final e1 = _addUser(fullName: 'Мирлан Асанов', phone: '+996700000002', role: Role.employee, password: 'employee1');
-    final e2 = _addUser(fullName: 'Азамат Токтоев', phone: '+996700000003', role: Role.employee, password: 'employee2');
+    final admin = _addUser(
+        fullName: 'Айнура Рахимова',
+        phone: '+996700000001',
+        role: Role.admin,
+        password: 'admin1234');
+    final e1 = _addUser(
+        fullName: 'Мирлан Асанов',
+        phone: '+996700000002',
+        role: Role.employee,
+        password: 'employee1');
+    final e2 = _addUser(
+        fullName: 'Азамат Токтоев',
+        phone: '+996700000003',
+        role: Role.employee,
+        password: 'employee2');
     _trustedDevices['${admin.id}:demo-device'] = true;
     _trustedDevices['${e1.id}:demo-device'] = true;
     _trustedDevices['${e2.id}:demo-device'] = true;
@@ -61,19 +151,28 @@ class FakeBackend {
       Contact(
         id: _contactSeq++,
         displayName: 'Алексей Миронов',
-        phones: const [ContactPhone(e164: '+996555430820', isPrimary: true, hasWhatsappChat: true)],
+        phones: const [
+          ContactPhone(
+              e164: '+996555430820', isPrimary: true, hasWhatsappChat: true)
+        ],
         createdAt: DateTime.now().subtract(const Duration(days: 12)),
       ),
       Contact(
         id: _contactSeq++,
         displayName: 'Алина Ким',
-        phones: const [ContactPhone(e164: '+996700120884', isPrimary: true, hasWhatsappChat: true)],
+        phones: const [
+          ContactPhone(
+              e164: '+996700120884', isPrimary: true, hasWhatsappChat: true)
+        ],
         createdAt: DateTime.now().subtract(const Duration(days: 8)),
       ),
       Contact(
         id: _contactSeq++,
         displayName: 'Мария Ли',
-        phones: const [ContactPhone(e164: '+996777230144', isPrimary: true, hasWhatsappChat: true)],
+        phones: const [
+          ContactPhone(
+              e164: '+996777230144', isPrimary: true, hasWhatsappChat: true)
+        ],
         createdAt: DateTime.now().subtract(const Duration(days: 2)),
       ),
     ]);
@@ -86,6 +185,9 @@ class FakeBackend {
       districtId: 1,
       address: 'мкр. Тунгуч, 42, кв. 14',
       contactId: _contacts[0].id,
+      totalAmount: 4500,
+      advanceAmount: 1000,
+      employeeAmount: 2500,
     );
     _createSeedOrder(
       admin: admin,
@@ -94,6 +196,9 @@ class FakeBackend {
       districtId: 2,
       address: 'ул. Айни, 7',
       contactId: _contacts[1].id,
+      totalAmount: 6000,
+      advanceAmount: 2000,
+      employeeAmount: 3500,
     );
     final o3 = _createSeedOrder(
       admin: admin,
@@ -102,14 +207,19 @@ class FakeBackend {
       districtId: 3,
       address: 'ул. Гагарина, 118',
       contactId: _contacts[2].id,
+      totalAmount: 1500,
+      advanceAmount: 0,
+      employeeAmount: 900,
     );
     // Один заказ уже у сотрудника.
-    _mutateOrder(o3.id, (o) => o.copyWith(
-          status: OrderStatus.inProgress,
-          assigneeId: e1.id,
-          takenAt: DateTime.now().subtract(const Duration(hours: 2)),
-          version: o.version + 1,
-        ));
+    _mutateOrder(
+        o3.id,
+        (o) => o.copyWith(
+              status: OrderStatus.inProgress,
+              assigneeId: e1.id,
+              takenAt: DateTime.now().subtract(const Duration(hours: 2)),
+              version: o.version + 1,
+            ));
 
     // Диалоги
     for (final c in _contacts) {
@@ -135,7 +245,8 @@ class FakeBackend {
           id: id * 100 + 2,
           text: 'Здравствуйте! Скоро свяжется наш мастер.',
           direction: 'out',
-          createdAt: DateTime.now().subtract(const Duration(hours: 2, minutes: 55)),
+          createdAt:
+              DateTime.now().subtract(const Duration(hours: 2, minutes: 55)),
           status: 'read',
         ),
         ChatMessage(
@@ -150,7 +261,11 @@ class FakeBackend {
     }
   }
 
-  _User _addUser({required String fullName, required String phone, required Role role, String? password}) {
+  _User _addUser(
+      {required String fullName,
+      required String phone,
+      required Role role,
+      String? password}) {
     final u = _User(
       id: _userSeq++,
       fullName: fullName,
@@ -169,6 +284,10 @@ class FakeBackend {
     required int districtId,
     required String address,
     required int contactId,
+    int? conversationId,
+    required int totalAmount,
+    required int advanceAmount,
+    required int employeeAmount,
   }) {
     final order = Order(
       id: _orderSeq++,
@@ -194,6 +313,9 @@ class FakeBackend {
       lastReturnReason: null,
       isExtra: false,
       pendingRequestKinds: const [],
+      totalAmount: totalAmount,
+      advanceAmount: advanceAmount,
+      employeeAmount: employeeAmount,
     );
     _orders.add(order);
     _transitions.add(_Transition(
@@ -226,20 +348,29 @@ class FakeBackend {
         fullName: u.fullName,
         phone: u.phone,
         role: u.role,
-        organization: const Organization(id: 1, name: 'Custom Messenger Demo', timezone: 'Asia/Bishkek'),
+        organization: const Organization(
+            id: 1, name: 'Custom Messenger Demo', timezone: 'Asia/Bishkek'),
         activeOrderIds: _orders
-            .where((o) => o.assignee?.id == u.id && o.status == OrderStatus.inProgress)
+            .where((o) =>
+                o.assignee?.id == u.id && o.status == OrderStatus.inProgress)
             .toList()
-            .also((list) => list.sort((a, b) => (a.isExtra == true ? 1 : 0).compareTo(b.isExtra == true ? 1 : 0)))
+            .also((list) => list.sort((a, b) => (a.isExtra == true ? 1 : 0)
+                .compareTo(b.isExtra == true ? 1 : 0)))
             .map((o) => o.id)
             .toList(),
       );
 
-  Future<Object> login({required String phone, required String password, required String deviceId}) async {
+  Future<Object> login(
+      {required String phone,
+      required String password,
+      required String deviceId}) async {
     await _delay();
     final u = _users.firstWhere(
       (u) => u.phone == _normalize(phone),
-      orElse: () => throw Problem.local(code: 'invalid_credentials', title: 'Неверный номер или пароль', status: 401),
+      orElse: () => throw Problem.local(
+          code: 'invalid_credentials',
+          title: 'Неверный номер или пароль',
+          status: 401),
     );
     if (u.passwordHash == null) {
       throw Problem.local(
@@ -250,22 +381,36 @@ class FakeBackend {
       );
     }
     if (u.passwordHash != _hash(password)) {
-      throw Problem.local(code: 'invalid_credentials', title: 'Неверный номер или пароль', status: 401);
+      throw Problem.local(
+          code: 'invalid_credentials',
+          title: 'Неверный номер или пароль',
+          status: 401);
     }
     final trusted = _trustedDevices['${u.id}:$deviceId'] ?? false;
     if (trusted) {
       final t = _issueTokens(u);
-      return {'access': t.access, 'refresh': t.refresh, 'user': _userToJson(t.user)};
+      return {
+        'access': t.access,
+        'refresh': t.refresh,
+        'user': _userToJson(t.user)
+      };
     }
     return _issueOtp(phone: u.phone, purpose: 'login', deviceId: deviceId);
   }
 
-  Future<Map<String, dynamic>> otpRequest({required String phone, required String purpose, required String deviceId}) async {
+  Future<Map<String, dynamic>> otpRequest(
+      {required String phone,
+      required String purpose,
+      required String deviceId}) async {
     await _delay();
-    return _issueOtp(phone: _normalize(phone), purpose: purpose, deviceId: deviceId);
+    return _issueOtp(
+        phone: _normalize(phone), purpose: purpose, deviceId: deviceId);
   }
 
-  Map<String, dynamic> _issueOtp({required String phone, required String purpose, required String deviceId}) {
+  Map<String, dynamic> _issueOtp(
+      {required String phone,
+      required String purpose,
+      required String deviceId}) {
     final u = _users.firstWhereOrNull((u) => u.phone == phone);
     // 6-значный код всегда одинаковый в демо-режиме, чтобы легко вводить: 123456.
     // Всё что нужно — показать логику. В прод-версии выдаётся через WhatsApp.
@@ -282,26 +427,32 @@ class FakeBackend {
     return {
       'challenge_id': challengeId,
       'channel': 'whatsapp',
-      'expires_at': DateTime.now().add(const Duration(minutes: 5)).toIso8601String(),
-      'resend_available_at': DateTime.now().add(const Duration(seconds: 60)).toIso8601String(),
+      'expires_at':
+          DateTime.now().add(const Duration(minutes: 5)).toIso8601String(),
+      'resend_available_at':
+          DateTime.now().add(const Duration(seconds: 60)).toIso8601String(),
       // отладочная подсказка — в fake-режиме код выводим прямо в ответе
       'debug_code': code,
     };
   }
 
-  Future<Map<String, dynamic>> otpVerify({required String challengeId, required String code}) async {
+  Future<Map<String, dynamic>> otpVerify(
+      {required String challengeId, required String code}) async {
     await _delay();
     final ch = _otps[challengeId];
     if (ch == null || ch.expiresAt.isBefore(DateTime.now())) {
-      throw Problem.local(code: 'otp_expired', title: 'Код просрочен', status: 410);
+      throw Problem.local(
+          code: 'otp_expired', title: 'Код просрочен', status: 410);
     }
     if (ch.code != code) {
       ch.attempts++;
       if (ch.attempts >= 5) {
         _otps.remove(challengeId);
-        throw Problem.local(code: 'otp_expired', title: 'Слишком много попыток', status: 410);
+        throw Problem.local(
+            code: 'otp_expired', title: 'Слишком много попыток', status: 410);
       }
-      throw Problem.local(code: 'invalid_code', title: 'Неверный код', status: 422);
+      throw Problem.local(
+          code: 'invalid_code', title: 'Неверный код', status: 422);
     }
     _otps.remove(challengeId);
     switch (ch.purpose) {
@@ -310,31 +461,46 @@ class FakeBackend {
         _trustedDevices['${u.id}:${ch.deviceId}'] = true;
         final t = _issueTokens(u);
         return {
-          'tokens': {'access': t.access, 'refresh': t.refresh, 'user': _userToJson(t.user)},
+          'tokens': {
+            'access': t.access,
+            'refresh': t.refresh,
+            'user': _userToJson(t.user)
+          },
           'password_setup_token': null,
         };
       case 'activate':
       case 'reset_password':
         final u = ch.userId != null
             ? _users.firstWhere((u) => u.id == ch.userId)
-            : (throw Problem.local(code: 'invalid_credentials', title: 'Не найден пользователь', status: 401));
+            : (throw Problem.local(
+                code: 'invalid_credentials',
+                title: 'Не найден пользователь',
+                status: 401));
         final token = 'pst-${DateTime.now().microsecondsSinceEpoch}';
         _pwdSetupTokens[token] = (userId: u.id, deviceId: ch.deviceId);
         return {'tokens': null, 'password_setup_token': token};
       default:
-        throw Problem.local(code: 'invalid_code', title: 'Неизвестная цель', status: 422);
+        throw Problem.local(
+            code: 'invalid_code', title: 'Неизвестная цель', status: 422);
     }
   }
 
-  Future<Map<String, dynamic>> passwordSet({required String token, required String password}) async {
+  Future<Map<String, dynamic>> passwordSet(
+      {required String token, required String password}) async {
     await _delay();
     final info = _pwdSetupTokens.remove(token);
-    if (info == null) throw Problem.local(code: 'otp_expired', title: 'Токен просрочен', status: 410);
+    if (info == null)
+      throw Problem.local(
+          code: 'otp_expired', title: 'Токен просрочен', status: 410);
     final u = _users.firstWhere((u) => u.id == info.userId);
     u.passwordHash = _hash(password);
     _trustedDevices['${u.id}:${info.deviceId}'] = true;
     final t = _issueTokens(u);
-    return {'access': t.access, 'refresh': t.refresh, 'user': _userToJson(t.user)};
+    return {
+      'access': t.access,
+      'refresh': t.refresh,
+      'user': _userToJson(t.user)
+    };
   }
 
   Future<void> logout() async {
@@ -349,11 +515,15 @@ class FakeBackend {
     return _me(_users.firstWhere((u) => u.id == id));
   }
 
-  _User? get _currentUser => _currentUserId == null ? null : _users.firstWhere((u) => u.id == _currentUserId);
+  _User? get _currentUser => _currentUserId == null
+      ? null
+      : _users.firstWhere((u) => u.id == _currentUserId);
 
   Me requireMe() {
     final me = currentMe;
-    if (me == null) throw Problem.local(code: 'not_authenticated', title: 'Требуется вход', status: 401);
+    if (me == null)
+      throw Problem.local(
+          code: 'not_authenticated', title: 'Требуется вход', status: 401);
     return me;
   }
 
@@ -362,14 +532,16 @@ class FakeBackend {
   List<Order> visibleOrders(_User user) {
     if (user.role == Role.admin) return List.of(_orders);
     return _orders
-        .where((o) => o.status == OrderStatus.newOrder || o.assignee?.id == user.id)
+        .where((o) =>
+            o.status == OrderStatus.newOrder || o.assignee?.id == user.id)
         .toList();
   }
 
   Order _serialize(Order o, _User viewer) {
     final accessLevel = _accessLevel(viewer, o);
     if (accessLevel == null) {
-      throw Problem.local(code: 'not_found', title: 'Заказ не найден', status: 404);
+      throw Problem.local(
+          code: 'not_found', title: 'Заказ не найден', status: 404);
     }
     final allowed = _allowedActions(viewer, o, accessLevel: accessLevel);
     final pending = _requests
@@ -378,9 +550,18 @@ class FakeBackend {
         .map((r) => r.kind)
         .toList();
     if (accessLevel == OrderAccess.limited) {
-      return o.copyWithLimited(allowedActions: allowed, pendingRequestKinds: pending);
+      return o.copyWithLimited(
+          allowedActions: allowed, pendingRequestKinds: pending);
     }
-    return o.copyWith(access: OrderAccess.full, allowedActions: allowed, pendingRequestKinds: pending);
+    // Full-доступ. Сотрудник видит из финансов только свою сумму.
+    final result = o.copyWith(
+        access: OrderAccess.full,
+        allowedActions: allowed,
+        pendingRequestKinds: pending);
+    if (viewer.role == Role.employee) {
+      return result.copyWithFinance(totalAmount: null, advanceAmount: null);
+    }
+    return result;
   }
 
   OrderAccess? _accessLevel(_User viewer, Order o) {
@@ -390,16 +571,27 @@ class FakeBackend {
     return null;
   }
 
-  List<OrderAction> _allowedActions(_User viewer, Order o, {required OrderAccess accessLevel}) {
+  List<OrderAction> _allowedActions(_User viewer, Order o,
+      {required OrderAccess accessLevel}) {
     final actions = <OrderAction>[];
     final iAmAssignee = o.assignee?.id == viewer.id;
-    final myActive = _orders.where((x) => x.assignee?.id == viewer.id && x.status == OrderStatus.inProgress).toList();
+    final myActive = _orders
+        .where((x) =>
+            x.assignee?.id == viewer.id && x.status == OrderStatus.inProgress)
+        .toList();
     if (viewer.role == Role.admin) {
-      if (o.status == OrderStatus.newOrder || o.status == OrderStatus.inProgress) actions.add(OrderAction.edit);
-      if (o.status == OrderStatus.newOrder || o.status == OrderStatus.inProgress) actions.add(OrderAction.assign);
+      if (o.status == OrderStatus.newOrder ||
+          o.status == OrderStatus.inProgress) actions.add(OrderAction.edit);
+      if (o.status == OrderStatus.newOrder ||
+          o.status == OrderStatus.inProgress) actions.add(OrderAction.assign);
       if (o.status == OrderStatus.inProgress) actions.add(OrderAction.unassign);
-      if (o.status == OrderStatus.review) actions..add(OrderAction.approve)..add(OrderAction.returnOrder);
-      if (o.status == OrderStatus.newOrder || o.status == OrderStatus.inProgress || o.status == OrderStatus.review) {
+      if (o.status == OrderStatus.review)
+        actions
+          ..add(OrderAction.approve)
+          ..add(OrderAction.returnOrder);
+      if (o.status == OrderStatus.newOrder ||
+          o.status == OrderStatus.inProgress ||
+          o.status == OrderStatus.review) {
         actions.add(OrderAction.cancel);
       }
     } else {
@@ -411,7 +603,11 @@ class FakeBackend {
         }
       }
       if (iAmAssignee && o.status == OrderStatus.inProgress) {
-        actions..add(OrderAction.submit)..add(OrderAction.requestChange)..add(OrderAction.requestCancel)..add(OrderAction.requestRelease);
+        actions
+          ..add(OrderAction.submit)
+          ..add(OrderAction.requestChange)
+          ..add(OrderAction.requestCancel)
+          ..add(OrderAction.requestRelease);
       }
       if (iAmAssignee && o.status == OrderStatus.review) {
         actions.add(OrderAction.requestCancel);
@@ -419,7 +615,10 @@ class FakeBackend {
     }
     // Убираем request_* с ожидающими запросами того же вида от текущего пользователя.
     final pendingMine = _requests
-        .where((r) => r.order.id == o.id && r.status == RequestStatus.pending && r.author.id == viewer.id)
+        .where((r) =>
+            r.order.id == o.id &&
+            r.status == RequestStatus.pending &&
+            r.author.id == viewer.id)
         .map((r) => r.kind)
         .toSet();
     return actions.where((a) {
@@ -446,14 +645,18 @@ class FakeBackend {
     await _delay();
     final u = _currentUser;
     if (u == null || u.role != Role.admin) {
-      throw Problem.local(code: 'forbidden_role', title: 'Только для администратора', status: 403);
+      throw Problem.local(
+          code: 'forbidden_role',
+          title: 'Только для администратора',
+          status: 403);
     }
     if (query == null || query.trim().isEmpty) return List.of(_contacts);
     final q = query.toLowerCase();
     final digits = query.replaceAll(RegExp(r'\D'), '');
     return _contacts.where((c) {
       final nameHit = c.displayName.toLowerCase().contains(q);
-      final phoneHit = digits.length >= 3 && c.phones.any((p) => p.e164.contains(digits));
+      final phoneHit =
+          digits.length >= 3 && c.phones.any((p) => p.e164.contains(digits));
       return nameHit || phoneHit;
     }).toList();
   }
@@ -462,15 +665,25 @@ class FakeBackend {
     await _delay();
     final u = _currentUser;
     if (u == null || u.role != Role.admin) {
-      throw Problem.local(code: 'forbidden_role', title: 'Только для администратора', status: 403);
+      throw Problem.local(
+          code: 'forbidden_role',
+          title: 'Только для администратора',
+          status: 403);
     }
     final list = _users.where((x) => x.role == Role.employee).map((x) {
-      final ids = _orders.where((o) => o.assignee?.id == x.id && o.status == OrderStatus.inProgress).map((o) => o.id).toList()
+      final ids = _orders
+          .where((o) =>
+              o.assignee?.id == x.id && o.status == OrderStatus.inProgress)
+          .map((o) => o.id)
+          .toList()
         ..sort((a, b) {
-          final oa = _orderById(a); final ob = _orderById(b);
-          return (oa.isExtra == true ? 1 : 0).compareTo(ob.isExtra == true ? 1 : 0);
+          final oa = _orderById(a);
+          final ob = _orderById(b);
+          return (oa.isExtra == true ? 1 : 0)
+              .compareTo(ob.isExtra == true ? 1 : 0);
         });
-      return Employee(id: x.id, fullName: x.fullName, phone: x.phone, activeOrderIds: ids);
+      return Employee(
+          id: x.id, fullName: x.fullName, phone: x.phone, activeOrderIds: ids);
     }).toList();
     list.sort((a, b) {
       final cmp = (a.isBusy ? 1 : 0).compareTo(b.isBusy ? 1 : 0);
@@ -478,19 +691,26 @@ class FakeBackend {
     });
     if (query != null && query.trim().isNotEmpty) {
       final q = query.toLowerCase();
-      return list.where((e) => e.fullName.toLowerCase().contains(q) || e.phone.contains(q)).toList();
+      return list
+          .where((e) =>
+              e.fullName.toLowerCase().contains(q) || e.phone.contains(q))
+          .toList();
     }
     return list;
   }
 
-  Future<List<Order>> listOrders({Set<OrderStatus>? statuses, int? districtId, bool onlyMine = false}) async {
+  Future<List<Order>> listOrders(
+      {Set<OrderStatus>? statuses,
+      int? districtId,
+      bool onlyMine = false}) async {
     await _delay();
     final u = _currentUser!;
     var list = visibleOrders(u);
     if (statuses != null && statuses.isNotEmpty) {
       list = list.where((o) => statuses.contains(o.status)).toList();
     }
-    if (districtId != null) list = list.where((o) => o.district.id == districtId).toList();
+    if (districtId != null)
+      list = list.where((o) => o.district.id == districtId).toList();
     if (onlyMine) list = list.where((o) => o.assignee?.id == u.id).toList();
     list.sort((a, b) {
       final c = b.createdAt.compareTo(a.createdAt);
@@ -526,15 +746,22 @@ class FakeBackend {
     required int districtId,
     required String address,
     required int contactId,
+    int? conversationId,
+    int totalAmount = 0,
+    int advanceAmount = 0,
+    int employeeAmount = 0,
   }) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final district = _districts.firstWhere(
       (d) => d.id == districtId,
       orElse: () => throw _validation('district_id', 'Район не найден'),
     );
-    _contacts.firstWhere((c) => c.id == contactId, orElse: () => throw _validation('contact_id', 'Контакт не найден'));
+    _contacts.firstWhere((c) => c.id == contactId,
+        orElse: () => throw _validation('contact_id', 'Контакт не найден'));
     final now = DateTime.now();
     final order = Order(
       id: _orderSeq++,
@@ -560,6 +787,9 @@ class FakeBackend {
       lastReturnReason: null,
       isExtra: false,
       pendingRequestKinds: const [],
+      totalAmount: totalAmount,
+      advanceAmount: advanceAmount,
+      employeeAmount: employeeAmount,
     );
     _orders.add(order);
     _appendTransition(order.id, 'create', null, OrderStatus.newOrder, u.id);
@@ -567,10 +797,15 @@ class FakeBackend {
     return _serialize(order, u);
   }
 
-  Future<Order> editOrder({required int id, required int version, Map<String, dynamic> fields = const {}}) async {
+  Future<Order> editOrder(
+      {required int id,
+      required int version,
+      Map<String, dynamic> fields = const {}}) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
     if (o.version != version) {
       throw Problem.local(
@@ -580,14 +815,23 @@ class FakeBackend {
         detail: 'Обновите экран и попробуйте снова.',
       );
     }
-    if (o.status != OrderStatus.newOrder && o.status != OrderStatus.inProgress) {
-      throw Problem.local(code: 'invalid_transition', title: 'Нельзя редактировать в этом статусе', status: 409);
+    if (o.status != OrderStatus.newOrder &&
+        o.status != OrderStatus.inProgress) {
+      throw Problem.local(
+          code: 'invalid_transition',
+          title: 'Нельзя редактировать в этом статусе',
+          status: 409);
     }
     _mutateOrder(id, (order) {
-      var next = order.copyWith(version: order.version + 1, updatedAt: DateTime.now());
-      if (fields.containsKey('title')) next = next.copyWith(title: (fields['title'] as String).trim());
-      if (fields.containsKey('description')) next = next.copyWith(description: (fields['description'] as String).trim());
-      if (fields.containsKey('address')) next = next.copyWith(address: (fields['address'] as String).trim());
+      var next =
+          order.copyWith(version: order.version + 1, updatedAt: DateTime.now());
+      if (fields.containsKey('title'))
+        next = next.copyWith(title: (fields['title'] as String).trim());
+      if (fields.containsKey('description'))
+        next = next.copyWith(
+            description: (fields['description'] as String).trim());
+      if (fields.containsKey('address'))
+        next = next.copyWith(address: (fields['address'] as String).trim());
       if (fields.containsKey('district_id')) {
         final d = _districts.firstWhere((d) => d.id == fields['district_id']);
         next = next.copyWith(district: d);
@@ -602,49 +846,75 @@ class FakeBackend {
   Future<Order> takeOrder(int id) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.employee) throw Problem.local(code: 'forbidden_role', title: 'Только сотрудник', status: 403);
+    if (u.role != Role.employee)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только сотрудник', status: 403);
     final o = _orderById(id);
     if (o.status != OrderStatus.newOrder) {
-      throw Problem.local(code: 'order_not_available', title: 'Заказ уже взят', status: 409);
+      throw Problem.local(
+          code: 'order_not_available', title: 'Заказ уже взят', status: 409);
     }
-    final active = _orders.where((x) => x.assignee?.id == u.id && x.status == OrderStatus.inProgress).map((x) => x.id).toList();
+    final active = _orders
+        .where(
+            (x) => x.assignee?.id == u.id && x.status == OrderStatus.inProgress)
+        .map((x) => x.id)
+        .toList();
     if (active.isNotEmpty) {
       throw Problem.local(
         code: 'employee_has_active_order',
         title: 'У вас уже есть заказ в работе',
-        detail: 'Завершите текущий заказ или отправьте запрос «Дополнительный заказ».',
+        detail:
+            'Завершите текущий заказ или отправьте запрос «Дополнительный заказ».',
         status: 409,
       );
     }
-    _mutateOrder(id, (order) => order.copyWith(
-          status: OrderStatus.inProgress,
-          assigneeId: u.id,
-          assigneeName: u.fullName,
-          takenAt: DateTime.now(),
-          version: order.version + 1,
-          isExtra: false,
-        ));
-    _appendTransition(id, 'take', OrderStatus.newOrder, OrderStatus.inProgress, u.id);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+              status: OrderStatus.inProgress,
+              assigneeId: u.id,
+              assigneeName: u.fullName,
+              takenAt: DateTime.now(),
+              version: order.version + 1,
+              isExtra: false,
+            ));
+    _appendTransition(
+        id, 'take', OrderStatus.newOrder, OrderStatus.inProgress, u.id);
     _expireOtherExtraRequestsFor(id);
     _emit();
     return _serialize(_orderById(id), u);
   }
 
-  Future<Order> assignOrder({required int id, required int assigneeId, bool asExtra = false, int? requestId}) async {
+  Future<Order> assignOrder(
+      {required int id,
+      required int assigneeId,
+      bool asExtra = false,
+      int? requestId}) async {
     await _delay();
     final admin = _currentUser!;
-    if (!asExtra && admin.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (!asExtra && admin.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
-    if (o.status != OrderStatus.newOrder && o.status != OrderStatus.inProgress) {
-      throw Problem.local(code: 'invalid_transition', title: 'Нельзя назначить в этом статусе', status: 409);
+    if (o.status != OrderStatus.newOrder &&
+        o.status != OrderStatus.inProgress) {
+      throw Problem.local(
+          code: 'invalid_transition',
+          title: 'Нельзя назначить в этом статусе',
+          status: 409);
     }
     final target = _users.firstWhere(
       (u) => u.id == assigneeId,
       orElse: () => throw _validation('assignee_id', 'Пользователь не найден'),
     );
-    if (target.role != Role.employee) throw _validation('assignee_id', 'Назначить можно только сотрудника');
+    if (target.role != Role.employee)
+      throw _validation('assignee_id', 'Назначить можно только сотрудника');
     if (!asExtra) {
-      final active = _orders.where((x) => x.assignee?.id == target.id && x.status == OrderStatus.inProgress).map((x) => x.id).toList();
+      final active = _orders
+          .where((x) =>
+              x.assignee?.id == target.id && x.status == OrderStatus.inProgress)
+          .map((x) => x.id)
+          .toList();
       if (active.isNotEmpty) {
         throw Problem.local(
           code: 'employee_has_active_order',
@@ -655,15 +925,18 @@ class FakeBackend {
       }
     }
     final before = o.status;
-    _mutateOrder(id, (order) => order.copyWith(
-          status: OrderStatus.inProgress,
-          assigneeId: target.id,
-          assigneeName: target.fullName,
-          takenAt: DateTime.now(),
-          version: order.version + 1,
-          isExtra: asExtra,
-        ));
-    _appendTransition(id, 'assign', before, OrderStatus.inProgress, admin.id, requestId: requestId);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+              status: OrderStatus.inProgress,
+              assigneeId: target.id,
+              assigneeName: target.fullName,
+              takenAt: DateTime.now(),
+              version: order.version + 1,
+              isExtra: asExtra,
+            ));
+    _appendTransition(id, 'assign', before, OrderStatus.inProgress, admin.id,
+        requestId: requestId);
     _expireOtherExtraRequestsFor(id, exceptRequestId: requestId);
     _emit();
     return _serialize(_orderById(id), admin);
@@ -672,20 +945,29 @@ class FakeBackend {
   Future<Order> unassignOrder({required int id, required String reason}) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
     if (o.status != OrderStatus.inProgress) {
-      throw Problem.local(code: 'invalid_transition', title: 'Нельзя снять с этого статуса', status: 409);
+      throw Problem.local(
+          code: 'invalid_transition',
+          title: 'Нельзя снять с этого статуса',
+          status: 409);
     }
-    _mutateOrder(id, (order) => order.copyWith(
-          status: OrderStatus.newOrder,
-          assigneeId: null,
-          takenAt: null,
-          isExtra: false,
-          lastReturnReason: reason,
-          version: order.version + 1,
-        ));
-    _appendTransition(id, 'unassign', OrderStatus.inProgress, OrderStatus.newOrder, u.id, comment: reason);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+              status: OrderStatus.newOrder,
+              assigneeId: null,
+              takenAt: null,
+              isExtra: false,
+              lastReturnReason: reason,
+              version: order.version + 1,
+            ));
+    _appendTransition(
+        id, 'unassign', OrderStatus.inProgress, OrderStatus.newOrder, u.id,
+        comment: reason);
     _expirePendingFor(id);
     _emit();
     return _serialize(_orderById(id), u);
@@ -695,10 +977,21 @@ class FakeBackend {
     await _delay();
     final u = _currentUser!;
     final o = _orderById(id);
-    if (o.assignee?.id != u.id) throw Problem.local(code: 'not_assignee', title: 'Только исполнитель', status: 403);
-    if (o.status != OrderStatus.inProgress) throw Problem.local(code: 'invalid_transition', title: 'Нельзя отправить', status: 409);
-    _mutateOrder(id, (order) => order.copyWith(status: OrderStatus.review, submittedAt: DateTime.now(), version: order.version + 1));
-    _appendTransition(id, 'submit', OrderStatus.inProgress, OrderStatus.review, u.id, comment: comment);
+    if (o.assignee?.id != u.id)
+      throw Problem.local(
+          code: 'not_assignee', title: 'Только исполнитель', status: 403);
+    if (o.status != OrderStatus.inProgress)
+      throw Problem.local(
+          code: 'invalid_transition', title: 'Нельзя отправить', status: 409);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+            status: OrderStatus.review,
+            submittedAt: DateTime.now(),
+            version: order.version + 1));
+    _appendTransition(
+        id, 'submit', OrderStatus.inProgress, OrderStatus.review, u.id,
+        comment: comment);
     _emit();
     return _serialize(_orderById(id), u);
   }
@@ -706,24 +999,44 @@ class FakeBackend {
   Future<Order> approveOrder({required int id, String comment = ''}) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
-    if (o.status != OrderStatus.review) throw Problem.local(code: 'invalid_transition', title: 'Нельзя одобрить', status: 409);
-    _mutateOrder(id, (order) => order.copyWith(status: OrderStatus.completed, completedAt: DateTime.now(), version: order.version + 1));
-    _appendTransition(id, 'approve', OrderStatus.review, OrderStatus.completed, u.id, comment: comment);
+    if (o.status != OrderStatus.review)
+      throw Problem.local(
+          code: 'invalid_transition', title: 'Нельзя одобрить', status: 409);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+            status: OrderStatus.completed,
+            completedAt: DateTime.now(),
+            version: order.version + 1));
+    _appendTransition(
+        id, 'approve', OrderStatus.review, OrderStatus.completed, u.id,
+        comment: comment);
     _expirePendingFor(id);
     _emit();
     return _serialize(_orderById(id), u);
   }
 
-  Future<Order> returnOrder({required int id, required String reason, required bool toPool}) async {
+  Future<Order> returnOrder(
+      {required int id, required String reason, required bool toPool}) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
-    if (o.status != OrderStatus.review) throw Problem.local(code: 'invalid_transition', title: 'Нельзя вернуть', status: 409);
+    if (o.status != OrderStatus.review)
+      throw Problem.local(
+          code: 'invalid_transition', title: 'Нельзя вернуть', status: 409);
     if (!toPool) {
-      final busy = _orders.any((x) => x.id != id && x.assignee?.id == o.assignee?.id && x.status == OrderStatus.inProgress && x.isExtra != true);
+      final busy = _orders.any((x) =>
+          x.id != id &&
+          x.assignee?.id == o.assignee?.id &&
+          x.status == OrderStatus.inProgress &&
+          x.isExtra != true);
       if (busy && o.isExtra != true) {
         throw Problem.local(
           code: 'assignee_busy',
@@ -732,24 +1045,32 @@ class FakeBackend {
           status: 409,
         );
       }
-      _mutateOrder(id, (order) => order.copyWith(
-            status: OrderStatus.inProgress,
-            submittedAt: null,
-            lastReturnReason: reason,
-            version: order.version + 1,
-          ));
-      _appendTransition(id, 'return', OrderStatus.review, OrderStatus.inProgress, u.id, comment: reason);
+      _mutateOrder(
+          id,
+          (order) => order.copyWith(
+                status: OrderStatus.inProgress,
+                submittedAt: null,
+                lastReturnReason: reason,
+                version: order.version + 1,
+              ));
+      _appendTransition(
+          id, 'return', OrderStatus.review, OrderStatus.inProgress, u.id,
+          comment: reason);
     } else {
-      _mutateOrder(id, (order) => order.copyWith(
-            status: OrderStatus.newOrder,
-            assigneeId: null,
-            takenAt: null,
-            submittedAt: null,
-            isExtra: false,
-            lastReturnReason: reason,
-            version: order.version + 1,
-          ));
-      _appendTransition(id, 'return', OrderStatus.review, OrderStatus.newOrder, u.id, comment: reason);
+      _mutateOrder(
+          id,
+          (order) => order.copyWith(
+                status: OrderStatus.newOrder,
+                assigneeId: null,
+                takenAt: null,
+                submittedAt: null,
+                isExtra: false,
+                lastReturnReason: reason,
+                version: order.version + 1,
+              ));
+      _appendTransition(
+          id, 'return', OrderStatus.review, OrderStatus.newOrder, u.id,
+          comment: reason);
       _expirePendingFor(id);
     }
     _emit();
@@ -759,13 +1080,23 @@ class FakeBackend {
   Future<Order> cancelOrder({required int id, required String reason}) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (u.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
-    if (o.status == OrderStatus.completed || o.status == OrderStatus.cancelled) {
-      throw Problem.local(code: 'invalid_transition', title: 'Уже завершён', status: 409);
+    if (o.status == OrderStatus.completed ||
+        o.status == OrderStatus.cancelled) {
+      throw Problem.local(
+          code: 'invalid_transition', title: 'Уже завершён', status: 409);
     }
-    _mutateOrder(id, (order) => order.copyWith(status: OrderStatus.cancelled, cancelledAt: DateTime.now(), version: order.version + 1));
-    _appendTransition(id, 'cancel', o.status, OrderStatus.cancelled, u.id, comment: reason);
+    _mutateOrder(
+        id,
+        (order) => order.copyWith(
+            status: OrderStatus.cancelled,
+            cancelledAt: DateTime.now(),
+            version: order.version + 1));
+    _appendTransition(id, 'cancel', o.status, OrderStatus.cancelled, u.id,
+        comment: reason);
     _expirePendingFor(id);
     _emit();
     return _serialize(_orderById(id), u);
@@ -773,12 +1104,17 @@ class FakeBackend {
 
   // ---------- requests ----------
 
-  Future<List<OrderRequest>> listRequests({Set<RequestStatus>? statuses, Set<RequestKind>? kinds}) async {
+  Future<List<OrderRequest>> listRequests(
+      {Set<RequestStatus>? statuses, Set<RequestKind>? kinds}) async {
     await _delay();
     final u = _currentUser!;
-    var list = _requests.where((r) => u.role == Role.admin || r.author.id == u.id).toList();
-    if (statuses != null && statuses.isNotEmpty) list = list.where((r) => statuses.contains(r.status)).toList();
-    if (kinds != null && kinds.isNotEmpty) list = list.where((r) => kinds.contains(r.kind)).toList();
+    var list = _requests
+        .where((r) => u.role == Role.admin || r.author.id == u.id)
+        .toList();
+    if (statuses != null && statuses.isNotEmpty)
+      list = list.where((r) => statuses.contains(r.status)).toList();
+    if (kinds != null && kinds.isNotEmpty)
+      list = list.where((r) => kinds.contains(r.kind)).toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list.map((r) => _fillActions(r, u)).toList();
   }
@@ -788,7 +1124,8 @@ class FakeBackend {
     final u = _currentUser!;
     final r = _requests.firstWhere(
       (r) => r.id == id && (u.role == Role.admin || r.author.id == u.id),
-      orElse: () => throw Problem.local(code: 'not_found', title: 'Запрос не найден', status: 404),
+      orElse: () => throw Problem.local(
+          code: 'not_found', title: 'Запрос не найден', status: 404),
     );
     return _fillActions(r, u);
   }
@@ -796,7 +1133,11 @@ class FakeBackend {
   Future<int> pendingRequestCount() async {
     await _delay();
     final u = _currentUser!;
-    return _requests.where((r) => r.status == RequestStatus.pending && (u.role == Role.admin || r.author.id == u.id)).length;
+    return _requests
+        .where((r) =>
+            r.status == RequestStatus.pending &&
+            (u.role == Role.admin || r.author.id == u.id))
+        .length;
   }
 
   Future<OrderRequest> createRequest({
@@ -807,46 +1148,78 @@ class FakeBackend {
   }) async {
     await _delay();
     final u = _currentUser!;
-    if (u.role != Role.employee) throw Problem.local(code: 'forbidden_role', title: 'Запросы отправляют сотрудники', status: 403);
+    if (u.role != Role.employee)
+      throw Problem.local(
+          code: 'forbidden_role',
+          title: 'Запросы отправляют сотрудники',
+          status: 403);
     final order = _orderById(orderId);
 
     switch (kind) {
       case RequestKind.extraOrder:
         if (order.status != OrderStatus.newOrder) {
-          throw Problem.local(code: 'invalid_transition', title: 'Только для новых заказов', status: 409);
+          throw Problem.local(
+              code: 'invalid_transition',
+              title: 'Только для новых заказов',
+              status: 409);
         }
-        final hasActive = _orders.any((x) => x.assignee?.id == u.id && x.status == OrderStatus.inProgress);
+        final hasActive = _orders.any((x) =>
+            x.assignee?.id == u.id && x.status == OrderStatus.inProgress);
         if (!hasActive) {
           throw Problem.local(
             code: 'invalid_transition',
             title: 'Возьмите заказ обычным способом',
-            detail: 'Дополнительный заказ — только когда у вас уже есть активный.',
+            detail:
+                'Дополнительный заказ — только когда у вас уже есть активный.',
             status: 409,
           );
         }
       case RequestKind.cancel:
       case RequestKind.change:
       case RequestKind.release:
-        if (order.assignee?.id != u.id) throw Problem.local(code: 'not_assignee', title: 'Только исполнитель', status: 403);
-        if (kind == RequestKind.release && order.status != OrderStatus.inProgress) {
-          throw Problem.local(code: 'invalid_transition', title: 'Только для заказа в работе', status: 409);
+        if (order.assignee?.id != u.id)
+          throw Problem.local(
+              code: 'not_assignee', title: 'Только исполнитель', status: 403);
+        if (kind == RequestKind.release &&
+            order.status != OrderStatus.inProgress) {
+          throw Problem.local(
+              code: 'invalid_transition',
+              title: 'Только для заказа в работе',
+              status: 409);
         }
-        if (kind == RequestKind.change && order.status != OrderStatus.inProgress) {
-          throw Problem.local(code: 'invalid_transition', title: 'Только для заказа в работе', status: 409);
+        if (kind == RequestKind.change &&
+            order.status != OrderStatus.inProgress) {
+          throw Problem.local(
+              code: 'invalid_transition',
+              title: 'Только для заказа в работе',
+              status: 409);
         }
-        if (kind == RequestKind.cancel && order.status != OrderStatus.inProgress && order.status != OrderStatus.review) {
-          throw Problem.local(code: 'invalid_transition', title: 'Только для заказа в работе или на проверке', status: 409);
+        if (kind == RequestKind.cancel &&
+            order.status != OrderStatus.inProgress &&
+            order.status != OrderStatus.review) {
+          throw Problem.local(
+              code: 'invalid_transition',
+              title: 'Только для заказа в работе или на проверке',
+              status: 409);
         }
     }
 
-    final existing = _requests.any((r) => r.order.id == orderId && r.kind == kind && r.author.id == u.id && r.status == RequestStatus.pending);
+    final existing = _requests.any((r) =>
+        r.order.id == orderId &&
+        r.kind == kind &&
+        r.author.id == u.id &&
+        r.status == RequestStatus.pending);
     if (existing) {
-      throw Problem.local(code: 'request_already_pending', title: 'Такой запрос уже отправлен', status: 409);
+      throw Problem.local(
+          code: 'request_already_pending',
+          title: 'Такой запрос уже отправлен',
+          status: 409);
     }
 
     Map<String, ({dynamic from, dynamic to})>? changesMap;
     if (kind == RequestKind.change) {
-      if (changes == null || changes.isEmpty) throw _validation('changes', 'Укажите изменения');
+      if (changes == null || changes.isEmpty)
+        throw _validation('changes', 'Укажите изменения');
       changesMap = {};
       changes.forEach((key, value) {
         final from = switch (key) {
@@ -864,7 +1237,11 @@ class FakeBackend {
       id: _requestSeq++,
       kind: kind,
       status: RequestStatus.pending,
-      order: OrderRef(id: order.id, number: order.number, title: order.title, status: order.status),
+      order: OrderRef(
+          id: order.id,
+          number: order.number,
+          title: order.title,
+          status: order.status),
       author: UserBrief(id: u.id, fullName: u.fullName),
       comment: comment.trim(),
       changes: changesMap,
@@ -882,28 +1259,52 @@ class FakeBackend {
   Future<OrderRequest> approveRequest(int id, {String comment = ''}) async {
     await _delay();
     final admin = _currentUser!;
-    if (admin.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (admin.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final idx = _requests.indexWhere((r) => r.id == id);
-    if (idx < 0) throw Problem.local(code: 'not_found', title: 'Запрос не найден', status: 404);
+    if (idx < 0)
+      throw Problem.local(
+          code: 'not_found', title: 'Запрос не найден', status: 404);
     final req = _requests[idx];
-    if (req.status != RequestStatus.pending) throw Problem.local(code: 'request_not_pending', title: 'Решение уже принято', status: 409);
+    if (req.status != RequestStatus.pending)
+      throw Problem.local(
+          code: 'request_not_pending',
+          title: 'Решение уже принято',
+          status: 409);
     final order = _orderById(req.order.id);
     try {
       switch (req.kind) {
         case RequestKind.cancel:
-          await cancelOrder(id: order.id, reason: 'Отмена по запросу №${req.id}: ${req.comment}');
+          await cancelOrder(
+              id: order.id,
+              reason: 'Отмена по запросу №${req.id}: ${req.comment}');
         case RequestKind.release:
-          await unassignOrder(id: order.id, reason: 'Снятие по запросу №${req.id}: ${req.comment}');
+          await unassignOrder(
+              id: order.id,
+              reason: 'Снятие по запросу №${req.id}: ${req.comment}');
         case RequestKind.change:
           if (order.status != OrderStatus.inProgress) throw _notApplicable();
-          await editOrder(id: order.id, version: order.version, fields: req.changes?.map((k, v) => MapEntry(k, v.to)) ?? const {});
+          await editOrder(
+              id: order.id,
+              version: order.version,
+              fields:
+                  req.changes?.map((k, v) => MapEntry(k, v.to)) ?? const {});
         case RequestKind.extraOrder:
           if (order.status != OrderStatus.newOrder) throw _notApplicable();
-          final hasActive = _orders.any((x) => x.assignee?.id == req.author.id && x.status == OrderStatus.inProgress);
-          await assignOrder(id: order.id, assigneeId: req.author.id, asExtra: hasActive, requestId: req.id);
+          final hasActive = _orders.any((x) =>
+              x.assignee?.id == req.author.id &&
+              x.status == OrderStatus.inProgress);
+          await assignOrder(
+              id: order.id,
+              assigneeId: req.author.id,
+              asExtra: hasActive,
+              requestId: req.id);
       }
     } on Problem catch (e) {
-      if (e.code == 'invalid_transition' || e.code == 'assignee_busy' || e.code == 'employee_has_active_order') {
+      if (e.code == 'invalid_transition' ||
+          e.code == 'assignee_busy' ||
+          e.code == 'employee_has_active_order') {
         throw Problem.local(
           code: 'request_not_applicable',
           title: 'Запрос сейчас нельзя одобрить',
@@ -926,11 +1327,18 @@ class FakeBackend {
   Future<OrderRequest> rejectRequest(int id, {required String reason}) async {
     await _delay();
     final admin = _currentUser!;
-    if (admin.role != Role.admin) throw Problem.local(code: 'forbidden_role', title: 'Только admin', status: 403);
+    if (admin.role != Role.admin)
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только admin', status: 403);
     final idx = _requests.indexWhere((r) => r.id == id);
-    if (idx < 0) throw Problem.local(code: 'not_found', title: 'Запрос не найден', status: 404);
+    if (idx < 0)
+      throw Problem.local(
+          code: 'not_found', title: 'Запрос не найден', status: 404);
     if (_requests[idx].status != RequestStatus.pending) {
-      throw Problem.local(code: 'request_not_pending', title: 'Решение уже принято', status: 409);
+      throw Problem.local(
+          code: 'request_not_pending',
+          title: 'Решение уже принято',
+          status: 409);
     }
     _requests[idx] = _requests[idx].copy(
       status: RequestStatus.rejected,
@@ -946,9 +1354,14 @@ class FakeBackend {
     await _delay();
     final u = _currentUser!;
     final idx = _requests.indexWhere((r) => r.id == id && r.author.id == u.id);
-    if (idx < 0) throw Problem.local(code: 'not_found', title: 'Запрос не найден', status: 404);
+    if (idx < 0)
+      throw Problem.local(
+          code: 'not_found', title: 'Запрос не найден', status: 404);
     if (_requests[idx].status != RequestStatus.pending) {
-      throw Problem.local(code: 'request_not_pending', title: 'Решение уже принято', status: 409);
+      throw Problem.local(
+          code: 'request_not_pending',
+          title: 'Решение уже принято',
+          status: 409);
     }
     _requests[idx] = _requests[idx].copy(
       status: RequestStatus.withdrawn,
@@ -965,16 +1378,22 @@ class FakeBackend {
     await _delay();
     final u = _currentUser!;
     if (u.role == Role.admin) {
-      final list = List.of(_conversations)..sort((a, b) => (b.lastMessageAt ?? DateTime(0)).compareTo(a.lastMessageAt ?? DateTime(0)));
+      final list = List.of(_conversations)
+        ..sort((a, b) => (b.lastMessageAt ?? DateTime(0))
+            .compareTo(a.lastMessageAt ?? DateTime(0)));
       return list;
     }
     // Сотрудник видит только чаты клиентов своих активных заказов.
     final allowedContactIds = _orders
-        .where((o) => o.assignee?.id == u.id && o.status == OrderStatus.inProgress)
+        .where(
+            (o) => o.assignee?.id == u.id && o.status == OrderStatus.inProgress)
         .map((o) => o.contact?.id)
         .whereType<int>()
         .toSet();
-    return _conversations.where((c) => c.contactId != null && allowedContactIds.contains(c.contactId)).toList();
+    return _conversations
+        .where((c) =>
+            c.contactId != null && allowedContactIds.contains(c.contactId))
+        .toList();
   }
 
   Future<List<ChatMessage>> messagesFor(int conversationId) async {
@@ -982,7 +1401,8 @@ class FakeBackend {
     return List.of(_messages[conversationId] ?? const []);
   }
 
-  Future<ChatMessage> sendMessage({required int conversationId, required String text}) async {
+  Future<ChatMessage> sendMessage(
+      {required int conversationId, required String text}) async {
     await _delay();
     final u = _currentUser!;
     final msg = ChatMessage(
@@ -1000,7 +1420,8 @@ class FakeBackend {
       _conversations[idx] = Conversation(
         id: c.id,
         title: c.title,
-        lastMessagePreview: text.length > 60 ? '${text.substring(0, 60)}…' : text,
+        lastMessagePreview:
+            text.length > 60 ? '${text.substring(0, 60)}…' : text,
         lastMessageAt: DateTime.now(),
         unreadCount: 0,
         contactId: c.contactId,
@@ -1014,7 +1435,8 @@ class FakeBackend {
 
   Order _orderById(int id) => _orders.firstWhere(
         (o) => o.id == id,
-        orElse: () => throw Problem.local(code: 'not_found', title: 'Заказ не найден', status: 404),
+        orElse: () => throw Problem.local(
+            code: 'not_found', title: 'Заказ не найден', status: 404),
       );
 
   void _mutateOrder(int id, Order Function(Order) mutator) {
@@ -1022,7 +1444,8 @@ class FakeBackend {
     _orders[idx] = mutator(_orders[idx]);
   }
 
-  void _appendTransition(int orderId, String action, OrderStatus? from, OrderStatus to, int actorId,
+  void _appendTransition(int orderId, String action, OrderStatus? from,
+      OrderStatus to, int actorId,
       {String comment = '', int? requestId}) {
     _transitions.add(_Transition(
       id: _transitionSeq++,
@@ -1053,7 +1476,10 @@ class FakeBackend {
   void _expireOtherExtraRequestsFor(int orderId, {int? exceptRequestId}) {
     for (var i = 0; i < _requests.length; i++) {
       final r = _requests[i];
-      if (r.order.id == orderId && r.kind == RequestKind.extraOrder && r.status == RequestStatus.pending && r.id != exceptRequestId) {
+      if (r.order.id == orderId &&
+          r.kind == RequestKind.extraOrder &&
+          r.status == RequestStatus.pending &&
+          r.id != exceptRequestId) {
         _requests[i] = r.copy(
           status: RequestStatus.expired,
           resolvedAt: DateTime.now(),
@@ -1066,7 +1492,10 @@ class FakeBackend {
   OrderRequest _fillActions(OrderRequest r, _User viewer) {
     final actions = <String>[];
     if (r.status == RequestStatus.pending) {
-      if (viewer.role == Role.admin) actions..add('approve')..add('reject');
+      if (viewer.role == Role.admin)
+        actions
+          ..add('approve')
+          ..add('reject');
       if (r.author.id == viewer.id) actions.add('withdraw');
     }
     return r.copy(allowedActions: actions);
@@ -1074,7 +1503,8 @@ class FakeBackend {
 
   ContactBrief _contactBriefById(int id) {
     final c = _contacts.firstWhere((c) => c.id == id);
-    return ContactBrief(id: c.id, displayName: c.displayName, primaryPhone: c.primaryPhone);
+    return ContactBrief(
+        id: c.id, displayName: c.displayName, primaryPhone: c.primaryPhone);
   }
 
   Problem _validation(String field, String message) => Problem(
@@ -1096,7 +1526,8 @@ class FakeBackend {
   String _normalize(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     if (digits.startsWith('996')) return '+$digits';
-    if (digits.startsWith('0') && digits.length == 10) return '+996${digits.substring(1)}';
+    if (digits.startsWith('0') && digits.length == 10)
+      return '+996${digits.substring(1)}';
     return '+$digits';
   }
 
@@ -1107,17 +1538,27 @@ class FakeBackend {
         'full_name': me.fullName,
         'phone': me.phone,
         'role': me.role == Role.admin ? 'admin' : 'employee',
-        'organization': {'id': me.organization.id, 'name': me.organization.name, 'timezone': me.organization.timezone},
+        'organization': {
+          'id': me.organization.id,
+          'name': me.organization.name,
+          'timezone': me.organization.timezone
+        },
         'active_order_ids': me.activeOrderIds,
       };
 
-  Future<void> _delay() async => Future<void>.delayed(const Duration(milliseconds: 220));
+  Future<void> _delay() async =>
+      Future<void>.delayed(const Duration(milliseconds: 220));
 }
 
 // -- private mutable rows --
 
 class _User {
-  _User({required this.id, required this.fullName, required this.phone, required this.role, this.passwordHash});
+  _User(
+      {required this.id,
+      required this.fullName,
+      required this.phone,
+      required this.role,
+      this.passwordHash});
   final int id;
   final String fullName;
   final String phone;
@@ -1190,6 +1631,9 @@ extension OrderCopy on Order {
     String? lastReturnReason,
     bool? isExtra,
     List<RequestKind>? pendingRequestKinds,
+    int? totalAmount,
+    int? advanceAmount,
+    int? employeeAmount,
   }) {
     UserBrief? nextAssignee;
     if (assigneeId == null && assigneeName == null) {
@@ -1197,7 +1641,8 @@ extension OrderCopy on Order {
     } else if (assigneeId == null) {
       nextAssignee = null;
     } else {
-      nextAssignee = UserBrief(id: assigneeId, fullName: assigneeName ?? (assignee?.fullName ?? ''));
+      nextAssignee = UserBrief(
+          id: assigneeId, fullName: assigneeName ?? (assignee?.fullName ?? ''));
     }
     return Order(
       id: id,
@@ -1223,10 +1668,47 @@ extension OrderCopy on Order {
       lastReturnReason: lastReturnReason ?? this.lastReturnReason,
       isExtra: isExtra ?? this.isExtra,
       pendingRequestKinds: pendingRequestKinds ?? this.pendingRequestKinds,
+      totalAmount: totalAmount ?? this.totalAmount,
+      advanceAmount: advanceAmount ?? this.advanceAmount,
+      employeeAmount: employeeAmount ?? this.employeeAmount,
     );
   }
 
-  Order copyWithLimited({required List<OrderAction> allowedActions, required List<RequestKind> pendingRequestKinds}) => Order(
+  Order copyWithFinance(
+          {int? totalAmount, int? advanceAmount, int? employeeAmount}) =>
+      Order(
+        id: id,
+        number: number,
+        status: status,
+        access: access,
+        title: title,
+        district: district,
+        version: version,
+        createdAt: createdAt,
+        allowedActions: allowedActions,
+        description: description,
+        address: address,
+        contact: contact,
+        conversationId: conversationId,
+        assignee: assignee,
+        createdBy: createdBy,
+        updatedAt: updatedAt,
+        takenAt: takenAt,
+        submittedAt: submittedAt,
+        completedAt: completedAt,
+        cancelledAt: cancelledAt,
+        lastReturnReason: lastReturnReason,
+        isExtra: isExtra,
+        pendingRequestKinds: pendingRequestKinds,
+        totalAmount: totalAmount,
+        advanceAmount: advanceAmount,
+        employeeAmount: employeeAmount ?? this.employeeAmount,
+      );
+
+  Order copyWithLimited(
+          {required List<OrderAction> allowedActions,
+          required List<RequestKind> pendingRequestKinds}) =>
+      Order(
         id: id,
         number: number,
         status: status,
@@ -1250,6 +1732,9 @@ extension OrderCopy on Order {
         lastReturnReason: null,
         isExtra: null,
         pendingRequestKinds: pendingRequestKinds,
+        totalAmount: null,
+        advanceAmount: null,
+        employeeAmount: null,
       );
 }
 

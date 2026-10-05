@@ -1,11 +1,31 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:record/record.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:geolocator/geolocator.dart';
+import 'audio_message_player.dart';
+import '../../design_system/widgets/photo_viewer.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:go_router/go_router.dart';
+import '../../app/router.dart';
+import '../orders/create_order_screen.dart';
 
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
+import '../../core/session/session_controller.dart';
+import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
+import '../../core/platform/portsip.dart';
+import '../../core/errors/problem.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
+part 'chat_composer_actions.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, required this.conversationId});
@@ -15,37 +35,558 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen>
+    with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   Future<List<ChatMessage>>? _future;
+  bool _sending = false;
+  final _recorder = AudioRecorder();
+  Timer? _poll, _clock;
+  bool _recording = false, _searching = false;
+  bool _stoppingVoice = false, _appActive = true;
+  int _seconds = 0;
+  String _title = 'Чат', _query = '';
+  String _phone = '';
+  String _connectionState = '';
+  int _pollCount = 0;
+  int? _lastMessageId;
+  bool _showNewMessages = false;
+  bool _contactBusy = false, _callBusy = false;
+  bool _isGroup = false;
+  ChatMessage? _reply;
+  String? _voicePath;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    final backend = ref.read(backendProvider);
+    if (backend is HttpBackend)
+      backend.markChatRead(widget.conversationId).catchError((Object _) {});
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_appActive && !_sending && !_recording) _load();
+      if (_appActive && ++_pollCount % 3 == 0) _loadTitle();
+    });
+    _loadTitle();
+  }
+
+  void _loadTitle() {
+    ref.read(backendProvider).conversations().then((list) {
+      for (final c in list) {
+        if (c.id == widget.conversationId && mounted)
+          setState(() {
+            _title = c.title;
+            _isGroup = c.isGroup;
+            _phone = c.phone;
+            _connectionState = c.connectionState;
+          });
+      }
+    }).catchError((Object _) {});
+  }
+
+  Future<void> _callClient() async {
+    if (_callBusy) return;
+    setState(() => _callBusy = true);
+    try {
+      if (!await PortSip.isInstalled()) {
+        throw PlatformException(
+            code: 'not_installed',
+            message:
+                'Установите PortSIP Softphone и войдите в свой SIP-аккаунт');
+      }
+      final phone =
+          await ref.read(backendProvider).chatCallTarget(widget.conversationId);
+      if (mounted) await PortSip.dial(phone);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is Problem
+          ? error.userMessage
+          : error is PlatformException
+              ? error.message ?? 'Не удалось открыть PortSIP'
+              : 'Не удалось открыть PortSIP';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(message),
+          action: error is PlatformException && error.code == 'not_installed'
+              ? SnackBarAction(
+                  label: 'Установить',
+                  onPressed: () => launchUrl(
+                      Uri.parse(
+                          'https://play.google.com/store/apps/details?id=com.portgo'),
+                      mode: LaunchMode.externalApplication))
+              : null));
+    } finally {
+      if (mounted) setState(() => _callBusy = false);
+    }
+  }
+
+  Future<void> _openClient({bool createOrder = false}) async {
+    if (_contactBusy || !ref.read(sessionControllerProvider).isAdmin) return;
+    setState(() => _contactBusy = true);
+    try {
+      final contact = await ref
+          .read(backendProvider)
+          .contactFromChat(widget.conversationId);
+      if (!mounted) return;
+      if (createOrder) {
+        await context.push(AppRoutes.createOrder,
+            extra: CreateOrderArgs(
+                contact: contact, conversationId: widget.conversationId));
+      } else {
+        await context.push(AppRoutes.contactEdit(contact.id));
+      }
+      if (mounted) _loadTitle();
+    } catch (_) {
+      _notice('Не удалось открыть клиента. Попробуйте ещё раз.');
+    } finally {
+      if (mounted) setState(() => _contactBusy = false);
+    }
   }
 
   void _load() {
-    _future = ref.read(fakeBackendProvider).messagesFor(widget.conversationId);
+    if (!mounted) return;
+    _future = ref.read(backendProvider).messagesFor(widget.conversationId);
     setState(() {});
   }
 
-  Future<void> _send() async {
+  Future<void> _sendText() async {
+    if (_sending) return;
     final text = _input.text.trim();
     if (text.isEmpty) return;
-    _input.clear();
-    await ref.read(fakeBackendProvider).sendMessage(conversationId: widget.conversationId, text: text);
-    _load();
+    setState(() => _sending = true);
+    try {
+      final backend = ref.read(backendProvider);
+      if (backend is HttpBackend) {
+        await backend.sendMessage(
+            conversationId: widget.conversationId,
+            text: text,
+            quotedMessageId: _reply?.id);
+      } else {
+        await backend.sendMessage(
+            conversationId: widget.conversationId, text: text);
+      }
+      if (mounted)
+        setState(() {
+          if (_input.text.trim() == text) _input.clear();
+          _reply = null;
+        });
+      _load();
+      _scrollBottom();
+    } catch (e) {
+      _notice('Сообщение не отправлено: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _scrollBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
     });
+  }
+
+  Future<void> _pickImage(ImageSource source) async {
+    final backend = ref.read(backendProvider);
+    if (backend is! HttpBackend) return;
+    if (_sending) return;
+    _setSending(true);
+    try {
+      final xfile = await ImagePicker()
+          .pickImage(source: source, imageQuality: 80, maxWidth: 1920);
+      if (xfile == null || !mounted) return;
+      await backend.sendFile(
+          conversationId: widget.conversationId, filePath: xfile.path);
+      _load();
+      _scrollBottom();
+    } catch (e) {
+      _notice('Файл не отправлен: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _pickFile() async {
+    final backend = ref.read(backendProvider);
+    if (backend is! HttpBackend) return;
+    if (_sending) return;
+    _setSending(true);
+    try {
+      final result = await FilePicker.platform
+          .pickFiles(type: FileType.any, withData: false);
+      if (result == null ||
+          result.files.isEmpty ||
+          result.files.first.path == null ||
+          !mounted) return;
+      await backend.sendFile(
+          conversationId: widget.conversationId,
+          filePath: result.files.first.path!);
+      _load();
+    } catch (e) {
+      _notice('Файл не отправлен: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _showAttachSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _AttachSheet(
+        onCamera: () {
+          Navigator.pop(ctx);
+          _pickImage(ImageSource.camera);
+        },
+        onGallery: () {
+          Navigator.pop(ctx);
+          _pickImage(ImageSource.gallery);
+        },
+        onFile: () {
+          Navigator.pop(ctx);
+          _pickFile();
+        },
+        onLocation: () {
+          Navigator.pop(ctx);
+          _shareLocation();
+        },
+        onContact: () {
+          Navigator.pop(ctx);
+          _shareContact();
+        },
+        onPoll: () {
+          Navigator.pop(ctx);
+          _createPoll();
+        },
+      ),
+    );
+  }
+
+  void _notice(String message) {
+    if (mounted)
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _setSending(bool value) {
+    if (mounted) setState(() => _sending = value);
+  }
+
+  Future<void> _shareLocation() async {
+    final backend = ref.read(backendProvider);
+    if (backend is! HttpBackend) return;
+    setState(() => _sending = true);
+    try {
+      if (!await Geolocator.isLocationServiceEnabled())
+        throw Exception('Включите геолокацию телефона');
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied)
+        permission = await Geolocator.requestPermission();
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever)
+        throw Exception('Разрешите доступ к геолокации в настройках');
+      final p = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              timeLimit: Duration(seconds: 20)));
+      if (!mounted) return;
+      final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: const Text('Отправить геопозицию?'),
+                  content: Text(
+                      '${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Отправить'))
+                  ]));
+      if (ok == true) {
+        await backend.sendLocationMessage(
+            conversationId: widget.conversationId,
+            latitude: p.latitude,
+            longitude: p.longitude,
+            name: 'Моя геопозиция');
+        _load();
+      }
+    } catch (e) {
+      _notice('Геопозиция не отправлена: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _startVoice() async {
+    if (_sending || _recording) return;
+    _setSending(true);
+    try {
+      if (!await _recorder.hasPermission()) {
+        _notice('Разрешите доступ к микрофону');
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final opus = await _recorder.isEncoderSupported(AudioEncoder.opus);
+      _voicePath =
+          '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.${opus ? 'ogg' : 'm4a'}';
+      await _recorder.start(
+          RecordConfig(
+              encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc,
+              bitRate: 64000,
+              sampleRate: 48000),
+          path: _voicePath!);
+      if (!mounted) {
+        await _recorder.cancel();
+        return;
+      }
+      setState(() {
+        _recording = true;
+        _seconds = 0;
+      });
+      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() => _seconds++);
+        if (_seconds >= 300) _stopVoice();
+      });
+    } catch (e) {
+      _voicePath = null;
+      _notice('Не удалось начать запись: $e');
+    } finally {
+      _setSending(false);
+    }
+  }
+
+  Future<void> _stopVoice({bool cancel = false}) async {
+    if (_stoppingVoice || !_recording) return;
+    _stoppingVoice = true;
+    _clock?.cancel();
+    try {
+      await _recorder.stop();
+      if (!mounted) return;
+      setState(() => _recording = false);
+      if (cancel || _seconds < 1) {
+        await _clearVoice();
+      } else {
+        await _sendVoice();
+      }
+    } catch (e) {
+      _notice('Ошибка записи: $e');
+      if (mounted) setState(() => _recording = false);
+    } finally {
+      _stoppingVoice = false;
+    }
+  }
+
+  Future<void> _clearVoice() async {
+    final path = _voicePath;
+    _voicePath = null;
+    if (path != null && await File(path).exists()) await File(path).delete();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _sendVoice() async {
+    if (_sending) return;
+    final backend = ref.read(backendProvider);
+    if (backend is! HttpBackend || _voicePath == null) return;
+    setState(() => _sending = true);
+    try {
+      await backend.sendFile(
+          conversationId: widget.conversationId,
+          filePath: _voicePath!,
+          voice: true);
+      await _clearVoice();
+      _load();
+      _scrollBottom();
+    } catch (e) {
+      _notice('Голосовое сохранено. Можно повторить отправку: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _messageActions(ChatMessage msg) async {
+    if (msg.type == "call") return;
+    final backend = ref.read(backendProvider);
+    final action = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => SafeArea(
+                child: Wrap(children: [
+              for (final option in [
+                if (msg.deletedAt == null) (Icons.reply, 'Ответить', 'reply'),
+                if (msg.deletedAt == null) (Icons.copy, 'Копировать', 'copy'),
+                if (msg.deletedAt == null && backend is HttpBackend)
+                  (Icons.forward, 'Переслать', 'forward'),
+                if (backend is HttpBackend)
+                  (Icons.delete_outline, 'Удалить у меня', 'hide'),
+                if (backend is HttpBackend && msg.canRetry)
+                  (Icons.refresh, 'Повторить отправку', 'retry'),
+                if (backend is HttpBackend && msg.canEdit)
+                  (Icons.edit_outlined, 'Редактировать', 'edit'),
+                if (backend is HttpBackend && msg.canDelete)
+                  (Icons.delete_outline, 'Удалить у всех', 'delete')
+              ])
+                ListTile(
+                    leading: Icon(option.$1),
+                    title: Text(option.$2),
+                    onTap: () => Navigator.pop(c, option.$3)),
+            ])));
+    if (!mounted || action == null) return;
+    if (action == 'reply') {
+      setState(() => _reply = msg);
+      return;
+    }
+    if (action == 'copy') {
+      await Clipboard.setData(ClipboardData(
+          text: msg.text.isEmpty ? msg.mediaUrl ?? '' : msg.text));
+      _notice('Скопировано');
+      return;
+    }
+    if (action == 'forward') {
+      await _forward(msg);
+      return;
+    }
+    String? text;
+    if (action == 'edit') {
+      final controller = TextEditingController(text: msg.text);
+      text = await showDialog<String>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: const Text('Редактировать сообщение'),
+                  content: TextField(
+                      controller: controller, minLines: 2, maxLines: 6),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () =>
+                            Navigator.pop(c, controller.text.trim()),
+                        child: const Text('Сохранить'))
+                  ]));
+      controller.dispose();
+      if (text == null || text.isEmpty) return;
+    } else if (action != 'retry') {
+      final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+                  title: Text(
+                      action == 'hide' ? 'Удалить у меня?' : 'Удалить у всех?'),
+                  content: Text(action == 'hide'
+                      ? 'Сообщение будет скрыто только для вашего аккаунта CRM.'
+                      : 'Сообщение будет удалено у собеседника. Отменить действие нельзя.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Удалить'))
+                  ]));
+      if (ok != true) return;
+    }
+    if (backend is! HttpBackend) return;
+    try {
+      await backend.messageAction(widget.conversationId, msg.id, action,
+          text: text);
+      _notice(action == 'hide'
+          ? 'Сообщение удалено у вас'
+          : 'Запрос принят. Ожидаем подтверждение WhatsApp.');
+      _load();
+    } catch (e) {
+      _notice('Действие не выполнено: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    _clock?.cancel();
+    _recorder.dispose();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed;
+    if (state != AppLifecycleState.resumed && _recording)
+      _stopVoice(cancel: true);
+    if (state == AppLifecycleState.resumed) _load();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Диалог')),
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xff141d22)
+          : const Color(0xffeef2f1),
+      appBar: AppBar(
+          title: _searching
+              ? TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: 'Поиск в чате'),
+                  onChanged: (s) => setState(() => _query = s.toLowerCase()))
+              : InkWell(
+                  onTap: _contactBusy ||
+                          !ref.watch(sessionControllerProvider).isAdmin
+                      ? null
+                      : () => _openClient(),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Row(children: [
+                    CircleAvatar(
+                        radius: 19,
+                        backgroundColor: const Color(0xffe2edff),
+                        child: Text(
+                            _title.isEmpty
+                                ? '?'
+                                : _title.characters.first.toUpperCase(),
+                            style: const TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.w700))),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text(_title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w700)),
+                          Text(
+                              _connectionState == 'notAuthorized'
+                                  ? 'WhatsApp отключён'
+                                  : _phone.isEmpty
+                                      ? 'Переписка в WhatsApp'
+                                      : _phone,
+                              style: const TextStyle(
+                                  fontSize: 12, color: Color(0xff718096))),
+                        ])),
+                  ])),
+          actions: [
+            if (!_isGroup && PortSip.isSupported)
+              IconButton(
+                  tooltip: 'Позвонить через PortSIP',
+                  icon: _callBusy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.call_outlined),
+                  onPressed: _callBusy ? null : _callClient),
+            if (ref.watch(sessionControllerProvider).isAdmin)
+              IconButton(
+                  tooltip: 'Создать заказ',
+                  icon: const Icon(Icons.add_rounded),
+                  onPressed: _contactBusy
+                      ? null
+                      : () => _openClient(createOrder: true))
+          ]),
       body: SafeArea(
         child: Column(
           children: [
@@ -53,35 +594,165 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               child: FutureBuilder<List<ChatMessage>>(
                 future: _future,
                 builder: (_, snap) {
-                  if (snap.connectionState != ConnectionState.done) return const AppLoader();
-                  final list = snap.data ?? const [];
-                  return ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    itemCount: list.length,
-                    itemBuilder: (_, i) => _Bubble(msg: list[i]),
-                  );
+                  if (!snap.hasData &&
+                      snap.connectionState != ConnectionState.done)
+                    return const AppLoader();
+                  if (snap.hasError)
+                    return Center(
+                        child: TextButton(
+                            onPressed: _load,
+                            child: const Text(
+                                'Не удалось загрузить чат. Повторить')));
+                  final list = (snap.data ?? const <ChatMessage>[])
+                      .where((m) => m.text.toLowerCase().contains(_query))
+                      .toList();
+                  if (list.isEmpty)
+                    return Center(
+                        child: Text(
+                            _searching
+                                ? 'Ничего не найдено'
+                                : 'Начните общение: напишите или отправьте голосовое',
+                            textAlign: TextAlign.center));
+                  if (!_searching && list.last.id != _lastMessageId) {
+                    final nearBottom = !_scroll.hasClients ||
+                        _scroll.position.extentAfter < 100;
+                    if (_lastMessageId == null || nearBottom) {
+                      _scrollBottom();
+                    } else {
+                      _showNewMessages = true;
+                    }
+                    _lastMessageId = list.last.id;
+                  }
+                  return Column(children: [
+                    Expanded(
+                        child: ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 12),
+                      itemCount: list.length,
+                      itemBuilder: (_, i) => GestureDetector(
+                          key: ValueKey(list[i].id),
+                          onLongPress: () => _messageActions(list[i]),
+                          child: Column(children: [
+                            if (i == 0 ||
+                                DateFormat('yyyyMMdd').format(
+                                        list[i - 1].createdAt.toLocal()) !=
+                                    DateFormat('yyyyMMdd')
+                                        .format(list[i].createdAt.toLocal()))
+                              Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 8),
+                                  child: Chip(
+                                      label: Text(DateFormat('dd.MM.yyyy')
+                                          .format(
+                                              list[i].createdAt.toLocal())))),
+                            _MessageBubble(msg: list[i])
+                          ])),
+                    )),
+                    if (_showNewMessages)
+                      TextButton.icon(
+                          onPressed: () {
+                            setState(() => _showNewMessages = false);
+                            _scrollBottom();
+                          },
+                          icon: const Icon(Icons.arrow_downward_rounded),
+                          label: const Text('Новые сообщения'))
+                  ]);
                 },
               ),
             ),
             const Divider(height: 1),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      decoration: const InputDecoration(hintText: 'Сообщение'),
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                    ),
+            if (_reply != null)
+              ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.reply),
+                  title: const Text('Ответ на сообщение'),
+                  subtitle: Text(
+                      _reply!.text.isEmpty ? '[${_reply!.type}]' : _reply!.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis),
+                  trailing: IconButton(
+                      onPressed: () => setState(() => _reply = null),
+                      icon: const Icon(Icons.close))),
+            if (_recording || _voicePath != null)
+              Row(children: [
+                IconButton(
+                    tooltip: 'Отменить',
+                    onPressed: _sending
+                        ? null
+                        : () {
+                            if (_recording) {
+                              _stopVoice(cancel: true);
+                            } else {
+                              _clearVoice();
+                            }
+                          },
+                    icon: const Icon(Icons.delete_outline)),
+                Expanded(
+                    child: Text(_recording
+                        ? '● Запись ${_seconds ~/ 60}:${(_seconds % 60).toString().padLeft(2, '0')}'
+                        : 'Голосовое сохранено')),
+                IconButton(
+                    tooltip: 'Отправить голосовое',
+                    onPressed: _sending
+                        ? null
+                        : () {
+                            if (_recording) {
+                              _stopVoice();
+                            } else {
+                              _sendVoice();
+                            }
+                          },
+                    icon: const Icon(Icons.send))
+              ])
+            else
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        onPressed: _sending ? null : _showAttachSheet,
+                        icon: const Icon(Icons.attach_file_rounded),
+                        tooltip: 'Прикрепить',
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _input,
+                          onChanged: (_) => setState(() {}),
+                          maxLines: 4,
+                          minLines: 1,
+                          decoration: const InputDecoration(
+                              hintText: 'Сообщение', border: InputBorder.none),
+                          onSubmitted: (_) => _sendText(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton.filled(
+                        tooltip: _input.text.trim().isEmpty
+                            ? 'Записать голосовое'
+                            : 'Отправить',
+                        onPressed: _sending
+                            ? null
+                            : _input.text.trim().isEmpty
+                                ? _startVoice
+                                : _sendText,
+                        icon: _sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : Icon(_input.text.trim().isEmpty
+                                ? Icons.mic
+                                : Icons.send),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(onPressed: _send, icon: const Icon(Icons.send)),
-                ],
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -89,38 +760,400 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
-class _Bubble extends StatelessWidget {
-  const _Bubble({required this.msg});
-  final ChatMessage msg;
+class _AttachSheet extends StatelessWidget {
+  const _AttachSheet(
+      {required this.onCamera,
+      required this.onGallery,
+      required this.onFile,
+      required this.onLocation,
+      required this.onContact,
+      required this.onPoll});
+  final VoidCallback onCamera, onGallery, onFile, onLocation;
+  final VoidCallback onContact, onPoll;
+
   @override
   Widget build(BuildContext context) {
-    final me = msg.direction == 'out';
+    return Container(
+      margin: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        children: [
+          _AttachButton(
+              icon: Icons.photo_camera,
+              label: 'Камера',
+              color: AppColors.primary,
+              onTap: onCamera),
+          _AttachButton(
+              icon: Icons.image,
+              label: 'Галерея',
+              color: Colors.deepPurple,
+              onTap: onGallery),
+          _AttachButton(
+              icon: Icons.description,
+              label: 'Файл',
+              color: Colors.teal,
+              onTap: onFile),
+          _AttachButton(
+              icon: Icons.location_on,
+              label: 'Локация',
+              color: Colors.orange,
+              onTap: onLocation),
+          _AttachButton(
+              icon: Icons.person,
+              label: 'Контакт',
+              color: Colors.indigo,
+              onTap: onContact),
+          _AttachButton(
+              icon: Icons.poll_outlined,
+              label: 'Опрос',
+              color: Colors.green,
+              onTap: onPoll),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttachButton extends StatelessWidget {
+  const _AttachButton(
+      {required this.icon,
+      required this.label,
+      required this.color,
+      required this.onTap});
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: SizedBox(
+        width: 80,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                    color: color.withOpacity(0.15), shape: BoxShape.circle),
+                child: Icon(icon, color: color, size: 26),
+              ),
+              const SizedBox(height: 6),
+              Text(label, style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({required this.msg});
+  final ChatMessage msg;
+
+  @override
+  Widget build(BuildContext context) {
+    if (msg.type == 'call') {
+      final missed = msg.callStatus != 'answered';
+      return Center(
+          child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+            color: AppColors.surface2, borderRadius: BorderRadius.circular(14)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(missed ? Icons.phone_missed : Icons.call_received,
+              size: 20, color: missed ? AppColors.danger : AppColors.primary),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Text(msg.text,
+                  style: TextStyle(
+                      color: missed ? AppColors.danger : AppColors.ink))),
+          const SizedBox(width: 10),
+          Text(DateFormat('HH:mm').format(msg.createdAt.toLocal()),
+              style:
+                  const TextStyle(fontSize: 11, color: AppColors.inkTertiary)),
+        ]),
+      ));
+    }
+    final isMine = msg.direction == 'out';
+    final content = _buildContent(context, isMine);
     return Align(
-      alignment: me ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+        padding: const EdgeInsets.all(8),
+        constraints:
+            BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
         decoration: BoxDecoration(
-          color: me ? AppColors.primary : AppColors.surface2,
+          color: isMine ? AppColors.primary : AppColors.surface2,
           borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(14),
-            topRight: const Radius.circular(14),
-            bottomLeft: Radius.circular(me ? 14 : 4),
-            bottomRight: Radius.circular(me ? 4 : 14),
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(isMine ? 16 : 4),
+            bottomRight: Radius.circular(isMine ? 4 : 16),
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(msg.text, style: TextStyle(color: me ? Colors.white : AppColors.ink)),
-            const SizedBox(height: 2),
-            Text(
-              DateFormat('HH:mm').format(msg.createdAt),
-              style: TextStyle(color: me ? Colors.white70 : AppColors.inkTertiary, fontSize: 11),
+            if (isMine && msg.senderName?.trim().isNotEmpty == true)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('Отправил: ${msg.senderName}',
+                    style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600)),
+              ),
+            if (msg.quotedText != null && msg.deletedAt == null)
+              Container(
+                  padding: const EdgeInsets.all(8),
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                      border: Border(
+                          left: BorderSide(
+                              color:
+                                  isMine ? Colors.white70 : AppColors.primary,
+                              width: 3))),
+                  child: Text(msg.quotedText!,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: isMine ? Colors.white70 : AppColors.ink))),
+            content,
+            if (msg.sendError != null ||
+                msg.status == 'failed' ||
+                msg.status == 'unknown')
+              Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                      msg.sendError ??
+                          (msg.status == 'failed'
+                              ? 'Не удалось отправить'
+                              : 'Отправка не подтверждена'),
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: isMine ? Colors.white : Colors.red))),
+            if (msg.actionState != null && msg.actionState != 'confirmed')
+              Text(
+                  switch (msg.actionState) {
+                    'failed' => 'Изменение не выполнено',
+                    'unknown' => 'Результат изменения неизвестен',
+                    _ => 'Ожидаем подтверждение изменения'
+                  },
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: isMine ? Colors.white70 : AppColors.inkTertiary)),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(msg.createdAt.toLocal())}',
+                  style: TextStyle(
+                      color: isMine ? Colors.white70 : AppColors.inkTertiary,
+                      fontSize: 11),
+                ),
+                if (isMine) ...[
+                  const SizedBox(width: 4),
+                  Icon(_statusIcon(msg.status),
+                      size: 12, color: Colors.white70),
+                ],
+              ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  IconData _statusIcon(String s) {
+    if (s == 'read') return Icons.done_all;
+    if (s == 'delivered') return Icons.done_all;
+    if (s == 'sent') return Icons.done;
+    if (s == 'sending' || s == 'pending') return Icons.access_time;
+    if (s == 'failed') return Icons.error_outline;
+    return Icons.help_outline;
+  }
+
+  Widget _buildContent(BuildContext context, bool isMine) {
+    final color = isMine ? Colors.white : AppColors.ink;
+    if (msg.type == 'poll' && msg.deletedAt == null)
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Опрос',
+            style: TextStyle(color: color.withOpacity(.7), fontSize: 12)),
+        Text(msg.text,
+            style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+        for (final option in msg.pollOptions)
+          Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.radio_button_unchecked, color: color, size: 18),
+                const SizedBox(width: 8),
+                Flexible(child: Text(option, style: TextStyle(color: color)))
+              ])),
+        const SizedBox(height: 8),
+        Text('Ответы принимаются в WhatsApp',
+            style: TextStyle(color: color.withOpacity(.7), fontSize: 11))
+      ]);
+    if (msg.deletedAt != null)
+      return Text('Сообщение удалено',
+          style: TextStyle(color: color, fontStyle: FontStyle.italic));
+    if (msg.type == 'image' && msg.mediaUrl != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+              onTap: () => PhotoViewer.open(context, [msg.mediaUrl!]),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: CachedNetworkImage(
+                  imageUrl: msg.mediaUrl!,
+                  width: 240,
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) => const SizedBox(
+                      width: 240,
+                      height: 160,
+                      child: Center(child: CircularProgressIndicator())),
+                  errorWidget: (_, __, ___) => const SizedBox(
+                      width: 240,
+                      height: 100,
+                      child: Center(child: Icon(Icons.broken_image))),
+                ),
+              )),
+          if (msg.text.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(msg.text, style: TextStyle(color: color)),
+          ],
+        ],
+      );
+    }
+    if (msg.type == 'location' && msg.isLocation) {
+      final url =
+          'https://www.google.com/maps/search/?api=1&query=${msg.latitude},${msg.longitude}';
+      return InkWell(
+        onTap: () =>
+            launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          width: 240,
+          decoration: BoxDecoration(
+            color:
+                (isMine ? Colors.white : AppColors.primary).withOpacity(0.15),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.place,
+                  color: isMine ? Colors.white : AppColors.primary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        msg.locationName?.isNotEmpty == true
+                            ? msg.locationName!
+                            : 'Геолокация',
+                        style: TextStyle(
+                            color: color, fontWeight: FontWeight.w700)),
+                    Text(
+                        '${msg.latitude!.toStringAsFixed(5)}, ${msg.longitude!.toStringAsFixed(5)}',
+                        style: TextStyle(
+                            color: color.withOpacity(0.7), fontSize: 11)),
+                    const SizedBox(height: 4),
+                    Text('Открыть в картах →',
+                        style: TextStyle(
+                            color: isMine ? Colors.white : AppColors.primary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if ((msg.type == 'audio' || msg.type == 'voice') && msg.mediaUrl != null) {
+      return AudioMessagePlayer(
+          key: ValueKey(msg.id),
+          url: msg.mediaUrl!,
+          color: color,
+          durationMs: msg.durationMs);
+    }
+    if ((msg.type == 'document' || msg.type == 'video') &&
+        msg.mediaUrl != null) {
+      return _MediaTile(
+        icon: msg.type == 'video' ? Icons.play_circle : Icons.insert_drive_file,
+        title: msg.fileName ?? (msg.type == 'video' ? 'Видео' : 'Документ'),
+        subtitle:
+            msg.sizeBytes != null ? _formatBytes(msg.sizeBytes!) : 'Открыть',
+        color: color,
+        onTap: () => launchUrl(Uri.parse(msg.mediaUrl!),
+            mode: LaunchMode.externalApplication),
+      );
+    }
+    return Text(msg.text, style: TextStyle(color: color));
+  }
+
+  String _formatBytes(int b) {
+    if (b < 1024) return '$b Б';
+    if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} КБ';
+    return '${(b / 1024 / 1024).toStringAsFixed(1)} МБ';
+  }
+}
+
+class _MediaTile extends StatelessWidget {
+  const _MediaTile(
+      {required this.icon,
+      required this.title,
+      required this.subtitle,
+      required this.color,
+      required this.onTap});
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: color),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(subtitle,
+                  style:
+                      TextStyle(color: color.withOpacity(0.7), fontSize: 11)),
+            ],
+          )),
+        ],
       ),
     );
   }

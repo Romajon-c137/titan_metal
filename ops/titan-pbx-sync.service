@@ -1,0 +1,16 @@
+[Unit]
+Description=Synchronize FreePBX CDR into Titan Metal CRM
+After=mariadb.service docker.service
+
+[Service]
+Type=oneshot
+User=titan-pbx-sync
+Group=titan-pbx-sync
+EnvironmentFile=/etc/titan-pbx/sync.env
+ExecStart=/usr/local/lib/titan-pbx-sync/sync.py --days 1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/titan-pbx-sync
+

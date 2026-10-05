@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,13 +6,14 @@ import 'package:intl/intl.dart';
 
 import '../../app/router.dart';
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/status_badge.dart';
+import '../../design_system/widgets/money_field.dart';
 
 class RequestsScreen extends ConsumerStatefulWidget {
   const RequestsScreen({super.key});
@@ -22,12 +24,40 @@ class RequestsScreen extends ConsumerStatefulWidget {
 
 class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   RequestStatus? _filter = RequestStatus.pending;
+  Timer? _refresh;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    super.dispose();
+  }
+
+  Future<List<Object>> _load(bool admin) async {
+    final backend = ref.read(backendProvider);
+    final results = await Future.wait<Object>([
+      backend.listRequests(statuses: _filter == null ? null : {_filter!}),
+      if (admin && (_filter == null || _filter == RequestStatus.pending))
+        backend.listOrders(statuses: {OrderStatus.review}),
+    ]);
+    return [
+      if (results.length > 1) ...(results[1] as List<Order>),
+      ...(results[0] as List<OrderRequest>),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionControllerProvider);
-    ref.watch(fakeBackendChangesProvider);
-    final backend = ref.watch(fakeBackendProvider);
+    ref.watch(backendChangesProvider);
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Запросы'),
@@ -35,10 +65,14 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
           preferredSize: const Size.fromHeight(52),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l, vertical: AppSpacing.s),
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.l, vertical: AppSpacing.s),
             child: Row(
               children: [
-                ChoiceChip(label: const Text('Все'), selected: _filter == null, onSelected: (_) => setState(() => _filter = null)),
+                ChoiceChip(
+                    label: const Text('Все'),
+                    selected: _filter == null,
+                    onSelected: (_) => setState(() => _filter = null)),
                 const SizedBox(width: 8),
                 ...RequestStatus.values.map((s) => Padding(
                       padding: const EdgeInsets.only(right: 8),
@@ -53,23 +87,33 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
           ),
         ),
       ),
-      body: FutureBuilder<List<OrderRequest>>(
-        future: backend.listRequests(statuses: _filter == null ? null : {_filter!}),
+      body: FutureBuilder<List<Object>>(
+        future: _load(session.isAdmin),
         builder: (_, snap) {
-          if (snap.connectionState != ConnectionState.done) return const AppLoader();
-          if (snap.hasError) return AppErrorView(message: (snap.error as Problem).userMessage);
+          if (!snap.hasData && snap.connectionState != ConnectionState.done)
+            return const AppLoader();
+          if (snap.hasError)
+            return AppErrorView(
+                message: snap.error is Problem
+                    ? (snap.error as Problem).userMessage
+                    : 'Не удалось загрузить запросы');
           final list = snap.data ?? const [];
           if (list.isEmpty) {
             return EmptyState(
-              title: session.isAdmin ? 'Запросов от сотрудников нет' : 'У вас нет запросов',
+              title: session.isAdmin
+                  ? 'Нет запросов и заказов на проверке'
+                  : 'У вас нет запросов',
               subtitle: 'Запросы отправляются из карточки заказа',
             );
           }
           return ListView.separated(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l, vertical: AppSpacing.m),
+            padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.l, vertical: AppSpacing.m),
             itemCount: list.length,
             separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.m),
-            itemBuilder: (_, i) => RequestCard(request: list[i]),
+            itemBuilder: (_, i) => list[i] is Order
+                ? ReviewOrderCard(order: list[i] as Order)
+                : RequestCard(request: list[i] as OrderRequest),
           );
         },
       ),
@@ -102,20 +146,29 @@ class RequestCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  StatusBadge(label: request.kind.label, tone: BadgeTone.primary, dense: true),
+                  StatusBadge(
+                      label: request.kind.label,
+                      tone: BadgeTone.primary,
+                      dense: true),
                   const SizedBox(width: 6),
-                  StatusBadge(label: request.status.label, tone: tone, dense: true),
+                  StatusBadge(
+                      label: request.status.label, tone: tone, dense: true),
                   const Spacer(),
-                  Text(DateFormat('dd.MM HH:mm').format(request.createdAt), style: text.bodySmall),
+                  Text(DateFormat('dd.MM HH:mm').format(request.createdAt),
+                      style: text.bodySmall),
                 ],
               ),
               const SizedBox(height: 8),
-              Text('Заказ #${request.order.number} · ${request.order.title}', style: text.titleMedium),
+              Text('Заказ #${request.order.number} · ${request.order.title}',
+                  style: text.titleMedium),
               const SizedBox(height: 4),
               Text('От ${request.author.fullName}', style: text.bodySmall),
               if (request.comment.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(request.comment, style: text.bodyMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
+                Text(request.comment,
+                    style: text.bodyMedium,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
               ],
             ],
           ),
@@ -123,4 +176,43 @@ class RequestCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class ReviewOrderCard extends StatelessWidget {
+  const ReviewOrderCard({super.key, required this.order});
+  final Order order;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadii.medium),
+          onTap: () => context.push(AppRoutes.orderDetails(order.id)),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.l),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const StatusBadge(
+                  label: 'Работа завершена · На проверке',
+                  tone: BadgeTone.warning),
+              const SizedBox(height: 12),
+              Text('№${order.number} · ${order.title}',
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 6),
+              Text(order.assignee?.fullName ?? 'Сотрудник'),
+              if (order.finalAmount != null)
+                Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                        'Окончательная сумма: ${formatMoney(order.finalAmount)}')),
+              const SizedBox(height: 8),
+              const Row(children: [
+                Icon(Icons.photo_library_outlined, size: 18),
+                SizedBox(width: 8),
+                Expanded(child: Text('Проверить фотоотчёт и одобрить')),
+                Icon(Icons.chevron_right)
+              ]),
+            ]),
+          ),
+        ),
+      );
 }

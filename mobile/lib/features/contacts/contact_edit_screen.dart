@@ -1,0 +1,123 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/data/backend_provider.dart';
+import '../../core/models/models.dart';
+
+class ContactEditScreen extends ConsumerStatefulWidget {
+  const ContactEditScreen({super.key, required this.contactId});
+  final int contactId;
+  @override
+  ConsumerState<ContactEditScreen> createState() => _ContactEditScreenState();
+}
+
+class _ContactEditScreenState extends ConsumerState<ContactEditScreen> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController(), _note = TextEditingController();
+  late Future<Contact> _future;
+  Contact? _loaded;
+  bool _saving = false;
+  String? _error;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    _future = ref.read(backendProvider).getContact(widget.contactId);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving || !_form.currentState!.validate()) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref.read(backendProvider).saveContact(
+          id: widget.contactId,
+          displayName: _name.text.trim(),
+          note: _note.text.trim());
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      if (mounted)
+        setState(
+            () => _error = 'Не удалось сохранить контакт. Попробуйте ещё раз.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Контакт клиента')),
+        body: FutureBuilder<Contact>(
+            future: _future,
+            builder: (_, snap) {
+              if (snap.hasError)
+                return Center(
+                    child: TextButton(
+                        onPressed: () => setState(_load),
+                        child: const Text(
+                            'Не удалось загрузить контакт. Повторить')));
+              if (!snap.hasData)
+                return const Center(child: CircularProgressIndicator());
+              final contact = snap.data!;
+              if (_loaded == null) {
+                _loaded = contact;
+                _name.text = contact.displayName;
+                _note.text = contact.note;
+              }
+              return SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Form(
+                      key: _form,
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextFormField(
+                                controller: _name,
+                                textCapitalization: TextCapitalization.words,
+                                maxLength: 120,
+                                decoration: const InputDecoration(
+                                    labelText: 'Имя клиента'),
+                                validator: (value) =>
+                                    (value ?? '').trim().isEmpty
+                                        ? 'Введите имя клиента'
+                                        : null),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                                initialValue: contact.primaryPhone ?? '',
+                                readOnly: true,
+                                decoration: const InputDecoration(
+                                    labelText: 'Номер WhatsApp',
+                                    prefixIcon: Icon(Icons.phone_outlined))),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                                controller: _note,
+                                maxLines: 4,
+                                maxLength: 2000,
+                                decoration: const InputDecoration(
+                                    labelText: 'Заметка о клиенте')),
+                            if (_error != null)
+                              Text(_error!,
+                                  style: TextStyle(
+                                      color:
+                                          Theme.of(context).colorScheme.error)),
+                            const SizedBox(height: 16),
+                            FilledButton(
+                                onPressed: _saving ? null : _save,
+                                child: Text(_saving
+                                    ? 'Сохранение…'
+                                    : 'Сохранить контакт')),
+                          ])));
+            }),
+      );
+}

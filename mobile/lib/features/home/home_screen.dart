@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
@@ -15,8 +15,8 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionControllerProvider);
-    ref.watch(fakeBackendChangesProvider);
-    final backend = ref.watch(fakeBackendProvider);
+    ref.watch(backendChangesProvider);
+    final backend = ref.watch(backendProvider);
     final me = session.me;
     return Scaffold(
       appBar: AppBar(title: const Text('Главная')),

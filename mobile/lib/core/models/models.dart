@@ -106,7 +106,8 @@ extension RequestKindX on RequestKind {
         RequestKind.release => 'Снять с заказа',
       };
 
-  static RequestKind parse(String s) => RequestKind.values.firstWhere((k) => k.wire == s, orElse: () => RequestKind.cancel);
+  static RequestKind parse(String s) => RequestKind.values
+      .firstWhere((k) => k.wire == s, orElse: () => RequestKind.cancel);
 }
 
 enum RequestStatus { pending, approved, rejected, withdrawn, expired }
@@ -126,7 +127,8 @@ extension RequestStatusX on RequestStatus {
         RequestStatus.withdrawn => 'Отозван',
         RequestStatus.expired => 'Истёк',
       };
-  static RequestStatus parse(String s) => RequestStatus.values.firstWhere((k) => k.wire == s, orElse: () => RequestStatus.pending);
+  static RequestStatus parse(String s) => RequestStatus.values
+      .firstWhere((k) => k.wire == s, orElse: () => RequestStatus.pending);
 }
 
 // ---------- primitives ----------
@@ -135,13 +137,14 @@ class UserBrief {
   const UserBrief({required this.id, required this.fullName});
   final int id;
   final String fullName;
-  factory UserBrief.fromJson(Map<String, dynamic> j) =>
-      UserBrief(id: (j['id'] as num).toInt(), fullName: j['full_name'] as String);
+  factory UserBrief.fromJson(Map<String, dynamic> j) => UserBrief(
+      id: (j['id'] as num).toInt(), fullName: j['full_name'] as String);
   Map<String, dynamic> toJson() => {'id': id, 'full_name': fullName};
 }
 
 class Organization {
-  const Organization({required this.id, required this.name, required this.timezone});
+  const Organization(
+      {required this.id, required this.name, required this.timezone});
   final int id;
   final String name;
   final String timezone;
@@ -173,13 +176,20 @@ class Me {
         fullName: j['full_name'] as String,
         phone: j['phone'] as String,
         role: (j['role'] as String) == 'admin' ? Role.admin : Role.employee,
-        organization: Organization.fromJson(j['organization'] as Map<String, dynamic>),
-        activeOrderIds: ((j['active_order_ids'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
+        organization:
+            Organization.fromJson(j['organization'] as Map<String, dynamic>),
+        activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toList(),
       );
 }
 
 class Employee {
-  const Employee({required this.id, required this.fullName, required this.phone, required this.activeOrderIds});
+  const Employee(
+      {required this.id,
+      required this.fullName,
+      required this.phone,
+      required this.activeOrderIds});
   final int id;
   final String fullName;
   final String phone;
@@ -190,7 +200,9 @@ class Employee {
         id: (j['id'] as num).toInt(),
         fullName: j['full_name'] as String,
         phone: j['phone'] as String,
-        activeOrderIds: ((j['active_order_ids'] as List?) ?? const []).map((e) => (e as num).toInt()).toList(),
+        activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
+            .map((e) => (e as num).toInt())
+            .toList(),
       );
 }
 
@@ -198,12 +210,16 @@ class District {
   const District({required this.id, required this.name});
   final int id;
   final String name;
-  factory District.fromJson(Map<String, dynamic> j) => District(id: (j['id'] as num).toInt(), name: j['name'] as String);
+  factory District.fromJson(Map<String, dynamic> j) =>
+      District(id: (j['id'] as num).toInt(), name: j['name'] as String);
   Map<String, dynamic> toJson() => {'id': id, 'name': name};
 }
 
 class ContactPhone {
-  const ContactPhone({required this.e164, required this.isPrimary, required this.hasWhatsappChat});
+  const ContactPhone(
+      {required this.e164,
+      required this.isPrimary,
+      required this.hasWhatsappChat});
   final String e164;
   final bool isPrimary;
   final bool hasWhatsappChat;
@@ -221,29 +237,39 @@ class Contact {
     required this.phones,
     required this.createdAt,
     this.note = '',
+    this.conversationId,
   });
   final int id;
   final String displayName;
   final String note;
   final List<ContactPhone> phones;
   final DateTime createdAt;
+  final int? conversationId;
   String? get primaryPhone {
     for (final p in phones) {
       if (p.isPrimary) return p.e164;
     }
     return phones.isNotEmpty ? phones.first.e164 : null;
   }
+
   factory Contact.fromJson(Map<String, dynamic> j) => Contact(
         id: (j['id'] as num).toInt(),
         displayName: j['display_name'] as String,
         note: j['note'] as String? ?? '',
-        phones: ((j['phones'] as List?) ?? const []).cast<Map<String, dynamic>>().map(ContactPhone.fromJson).toList(),
+        phones: ((j['phones'] as List?) ?? const [])
+            .cast<Map<String, dynamic>>()
+            .map(ContactPhone.fromJson)
+            .toList(),
+        conversationId: (j['conversation_id'] as num?)?.toInt(),
         createdAt: DateTime.parse(j['created_at'] as String),
       );
 }
 
 class ContactBrief {
-  const ContactBrief({required this.id, required this.displayName, required this.primaryPhone});
+  const ContactBrief(
+      {required this.id,
+      required this.displayName,
+      required this.primaryPhone});
   final int id;
   final String displayName;
   final String? primaryPhone;
@@ -281,6 +307,10 @@ class Order {
     required this.lastReturnReason,
     required this.isExtra,
     required this.pendingRequestKinds,
+    required this.totalAmount,
+    required this.advanceAmount,
+    required this.employeeAmount,
+    this.finalAmount,
   });
 
   final int id;
@@ -307,6 +337,12 @@ class Order {
   final String? lastReturnReason;
   final bool? isExtra;
   final List<RequestKind>? pendingRequestKinds;
+  // Деньги (в сомах).
+  // Admin видит все три; сотрудник на своём заказе — только employeeAmount.
+  final int? finalAmount;
+  final int? totalAmount;
+  final int? advanceAmount;
+  final int? employeeAmount;
 
   bool get isFull => access == OrderAccess.full;
 
@@ -315,23 +351,34 @@ class Order {
       final v = j[key];
       return v is String ? DateTime.parse(v) : null;
     }
+
     return Order(
       id: (j['id'] as num).toInt(),
       number: (j['number'] as num).toInt(),
       status: OrderStatusX.parse(j['status'] as String),
-      access: (j['access'] as String) == 'full' ? OrderAccess.full : OrderAccess.limited,
+      access: (j['access'] as String) == 'full'
+          ? OrderAccess.full
+          : OrderAccess.limited,
       title: j['title'] as String,
       district: District.fromJson(j['district'] as Map<String, dynamic>),
       version: (j['version'] as num).toInt(),
       createdAt: DateTime.parse(j['created_at'] as String),
-      allowedActions:
-          ((j['allowed_actions'] as List?) ?? const []).map((e) => OrderActionX.tryParse(e as String)).whereType<OrderAction>().toList(),
+      allowedActions: ((j['allowed_actions'] as List?) ?? const [])
+          .map((e) => OrderActionX.tryParse(e as String))
+          .whereType<OrderAction>()
+          .toList(),
       description: j['description'] as String?,
       address: j['address'] as String?,
-      contact: j['contact'] is Map<String, dynamic> ? ContactBrief.fromJson(j['contact'] as Map<String, dynamic>) : null,
+      contact: j['contact'] is Map<String, dynamic>
+          ? ContactBrief.fromJson(j['contact'] as Map<String, dynamic>)
+          : null,
       conversationId: (j['conversation_id'] as num?)?.toInt(),
-      assignee: j['assignee'] is Map<String, dynamic> ? UserBrief.fromJson(j['assignee'] as Map<String, dynamic>) : null,
-      createdBy: j['created_by'] is Map<String, dynamic> ? UserBrief.fromJson(j['created_by'] as Map<String, dynamic>) : null,
+      assignee: j['assignee'] is Map<String, dynamic>
+          ? UserBrief.fromJson(j['assignee'] as Map<String, dynamic>)
+          : null,
+      createdBy: j['created_by'] is Map<String, dynamic>
+          ? UserBrief.fromJson(j['created_by'] as Map<String, dynamic>)
+          : null,
       updatedAt: asDate('updated_at'),
       takenAt: asDate('taken_at'),
       submittedAt: asDate('submitted_at'),
@@ -339,7 +386,13 @@ class Order {
       cancelledAt: asDate('cancelled_at'),
       lastReturnReason: j['last_return_reason'] as String?,
       isExtra: j['is_extra'] as bool?,
-      pendingRequestKinds: (j['pending_request_kinds'] as List?)?.map((e) => RequestKindX.parse(e as String)).toList(),
+      pendingRequestKinds: (j['pending_request_kinds'] as List?)
+          ?.map((e) => RequestKindX.parse(e as String))
+          .toList(),
+      finalAmount: (j['final_amount'] as num?)?.toInt(),
+      totalAmount: (j['total_amount'] as num?)?.toInt(),
+      advanceAmount: (j['advance_amount'] as num?)?.toInt(),
+      employeeAmount: (j['employee_amount'] as num?)?.toInt(),
     );
   }
 }
@@ -397,7 +450,11 @@ class OrderTransition {
 // ---------- OrderRequest ----------
 
 class OrderRef {
-  const OrderRef({required this.id, required this.number, required this.title, required this.status});
+  const OrderRef(
+      {required this.id,
+      required this.number,
+      required this.title,
+      required this.status});
   final int id;
   final int number;
   final String title;
@@ -460,9 +517,12 @@ class OrderRequest {
           ? UserBrief.fromJson(j['resolved_by'] as Map<String, dynamic>)
           : null,
       resolutionComment: j['resolution_comment'] as String? ?? '',
-      resolvedAt: j['resolved_at'] is String ? DateTime.parse(j['resolved_at'] as String) : null,
+      resolvedAt: j['resolved_at'] is String
+          ? DateTime.parse(j['resolved_at'] as String)
+          : null,
       createdAt: DateTime.parse(j['created_at'] as String),
-      allowedActions: ((j['allowed_actions'] as List?) ?? const []).cast<String>(),
+      allowedActions:
+          ((j['allowed_actions'] as List?) ?? const []).cast<String>(),
     );
   }
 }
@@ -477,6 +537,9 @@ class Conversation {
     required this.lastMessageAt,
     required this.unreadCount,
     required this.contactId,
+    this.phone = '',
+    this.isGroup = false,
+    this.connectionState = '',
   });
   final int id;
   final String title;
@@ -484,6 +547,9 @@ class Conversation {
   final DateTime? lastMessageAt;
   final int unreadCount;
   final int? contactId;
+  final String phone;
+  final bool isGroup;
+  final String connectionState;
 }
 
 class ChatMessage {
@@ -494,6 +560,26 @@ class ChatMessage {
     required this.createdAt,
     required this.status, // sent, delivered, read, unknown, failed
     this.senderName,
+    this.callStatus,
+    this.type = 'text',
+    this.mediaUrl,
+    this.thumbnailUrl,
+    this.fileName,
+    this.sizeBytes,
+    this.durationMs,
+    this.latitude,
+    this.longitude,
+    this.locationName,
+    this.locationAddress,
+    this.quotedText,
+    this.deletedAt,
+    this.editedAt,
+    this.canEdit = false,
+    this.canDelete = false,
+    this.actionState,
+    this.pollOptions = const [],
+    this.canRetry = false,
+    this.sendError,
   });
   final int id;
   final String text;
@@ -501,4 +587,111 @@ class ChatMessage {
   final DateTime createdAt;
   final String status;
   final String? senderName;
+  final String? callStatus;
+  final String type; // text, image, video, audio, voice, document, location
+  final String? mediaUrl;
+  final String? thumbnailUrl;
+  final String? fileName;
+  final int? sizeBytes;
+  final int? durationMs;
+  final double? latitude;
+  final double? longitude;
+  final String? locationName;
+  final String? locationAddress;
+  final String? quotedText;
+  final DateTime? deletedAt;
+  final DateTime? editedAt;
+  final bool canEdit, canDelete;
+  final String? actionState;
+  final List<String> pollOptions;
+  final bool canRetry;
+  final String? sendError;
+
+  bool get isMedia => mediaUrl != null;
+  bool get isLocation => latitude != null && longitude != null;
+}
+
+class CallRecord {
+  const CallRecord({
+    required this.id,
+    required this.startedAt,
+    required this.direction,
+    required this.status,
+    required this.source,
+    required this.destination,
+    required this.clientPhone,
+    required this.employeeExtension,
+    required this.employee,
+    required this.contact,
+    required this.duration,
+    required this.billsec,
+    required this.recordingAvailable,
+  });
+
+  final int id;
+  final DateTime startedAt;
+  final String direction, status, source, destination, clientPhone;
+  final String employeeExtension;
+  final UserBrief? employee;
+  final ContactBrief? contact;
+  final int duration, billsec;
+  final bool recordingAvailable;
+
+  factory CallRecord.fromJson(Map<String, dynamic> json) => CallRecord(
+        id: (json['id'] as num).toInt(),
+        startedAt: DateTime.parse(json['started_at'] as String),
+        direction: json['direction'] as String,
+        status: json['status'] as String,
+        source: (json['source'] as String?) ?? '',
+        destination: (json['destination'] as String?) ?? '',
+        clientPhone: (json['client_phone'] as String?) ?? '',
+        employeeExtension: (json['employee_extension'] as String?) ?? '',
+        employee: json['employee'] == null
+            ? null
+            : UserBrief.fromJson(json['employee'] as Map<String, dynamic>),
+        contact: json['contact'] == null
+            ? null
+            : ContactBrief.fromJson(json['contact'] as Map<String, dynamic>),
+        duration: (json['duration'] as num?)?.toInt() ?? 0,
+        billsec: (json['billsec'] as num?)?.toInt() ?? 0,
+        recordingAvailable: json['recording_available'] as bool? ?? false,
+      );
+
+  String get party => switch (direction) {
+        'incoming' => source,
+        'outgoing' => destination,
+        _ => '$source → $destination',
+      };
+}
+
+/// Файл, прикрепленный к заказу (фото, документ, отчёт о выполнении).
+class OrderAttachment {
+  const OrderAttachment({
+    required this.id,
+    required this.kind,
+    required this.url,
+    required this.thumbnailUrl,
+    required this.fileName,
+    required this.createdAt,
+    required this.createdByName,
+  });
+  final int id;
+  final String kind; // photo | report
+  final String url;
+  final String? thumbnailUrl;
+  final String fileName;
+  final DateTime createdAt;
+  final String createdByName;
+
+  bool get isReport => kind == 'report';
+
+  factory OrderAttachment.fromJson(Map<String, dynamic> j) => OrderAttachment(
+        id: (j['id'] as num).toInt(),
+        kind: (j['kind'] as String?) ?? 'photo',
+        url: j['url'] as String,
+        thumbnailUrl: j['thumbnail_url'] as String?,
+        fileName: (j['file_name'] as String?) ?? '',
+        createdAt: DateTime.parse(j['created_at'] as String),
+        createdByName: (j['created_by_name'] as String?) ?? '',
+      );
 }

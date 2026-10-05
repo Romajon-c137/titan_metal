@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/phone_field.dart';
@@ -40,7 +40,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       _error = null;
     });
     try {
-      final backend = ref.read(fakeBackendProvider);
+      final backend = ref.read(backendProvider);
       final resp = await backend.otpVerify(challengeId: widget.args.challengeId, code: _code.text);
       if (!mounted) return;
       if (resp['password_setup_token'] != null) {

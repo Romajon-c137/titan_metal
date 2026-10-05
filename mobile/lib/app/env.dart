@@ -4,17 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 class AppEnv {
   const AppEnv({
     required this.apiBaseUrl,
-    required this.useFakeBackend,
   });
 
-  const AppEnv.dev()
-      : apiBaseUrl = 'http://localhost:8000',
-        useFakeBackend = true;
+  const AppEnv.dev() : apiBaseUrl = 'https://api.nerj.glasscenter.kg';
 
-  const AppEnv.prod({required this.apiBaseUrl}) : useFakeBackend = false;
+  const AppEnv.prod({required this.apiBaseUrl});
 
   final String apiBaseUrl;
-  final bool useFakeBackend;
 }
 
 /// Провайдер окружения: главные переопределения задаются в `main.dart`.

@@ -1,0 +1,82 @@
+name: crm
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: crm
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U crm]
+      interval: 5s
+      retries: 12
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes"]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      retries: 12
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+  web:
+    volumes:
+      - chat_media:/app/media
+      - /var/spool/asterisk/monitor:/pbx-recordings:ro
+    build: {context: ./backend, target: prod}
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DATABASE_URL: postgres://crm:${DB_PASSWORD}@db:5432/crm
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CHANNEL_LAYER_URL: redis://redis:6379/2
+      PBX_RECORDINGS_ROOT: /pbx-recordings
+    ports: [127.0.0.1:8010:8000]
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+  worker:
+    volumes: [chat_media:/app/media]
+    build: {context: ./backend, target: worker}
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DATABASE_URL: postgres://crm:${DB_PASSWORD}@db:5432/crm
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+  beat:
+    build: {context: ./backend, target: worker}
+    restart: unless-stopped
+    command: celery -A config beat -l info --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    env_file: [.env]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DATABASE_URL: postgres://crm:${DB_PASSWORD}@db:5432/crm
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "5"}}
+
+volumes:
+  chat_media:
+  postgres_data:
+  redis_data:

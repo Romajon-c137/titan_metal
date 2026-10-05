@@ -1,0 +1,5 @@
+__pycache__/
+secrets.env
+offset
+offset.tmp
+action.lock

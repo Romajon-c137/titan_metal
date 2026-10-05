@@ -92,6 +92,8 @@
 |---|---|---|
 | id, number, status, title, district, created_at, version, allowed_actions, access | ✅ | ✅ |
 | description, address, contact, conversation_id, is_extra | `null` | ✅ |
+| total_amount, advance_amount | `null` | `null` для employee, значения для admin (ADR-0018) |
+| employee_amount | `null` | ✅ для admin и для employee-исполнителя |
 | assignee, created_by | `null` | ✅ |
 | taken_at, submitted_at, completed_at, cancelled_at, updated_at, last_return_reason | `null` | ✅ |
 | pending_request_kinds | ✅ только **свои** pending-запросы (например, `["extra_order"]` — «запрос отправлен») | ✅ все pending-запросы по заказу |

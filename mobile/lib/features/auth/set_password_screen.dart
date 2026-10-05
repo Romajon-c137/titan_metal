@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 
@@ -35,8 +35,8 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       _error = null;
     });
     try {
-      await ref.read(fakeBackendProvider).passwordSet(token: widget.token, password: _p1.text);
-      final me = ref.read(fakeBackendProvider).currentMe;
+      await ref.read(backendProvider).passwordSet(token: widget.token, password: _p1.text);
+      final me = ref.read(backendProvider).currentMe;
       if (me != null) ref.read(sessionControllerProvider.notifier).setMe(me);
     } on Problem catch (e) {
       setState(() => _error = e.userMessage);

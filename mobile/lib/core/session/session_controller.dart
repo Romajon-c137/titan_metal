@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../fake/fake_backend.dart';
+import '../data/backend_provider.dart';
+import '../data/http_backend.dart';
 import '../models/models.dart';
 
-/// Состояние сессии в памяти приложения. В fake-режиме работает поверх FakeBackend.
+/// Состояние сессии в памяти приложения.
 class SessionState {
   const SessionState({this.me});
   final Me? me;
@@ -15,10 +16,22 @@ class SessionState {
 class SessionController extends Notifier<SessionState> {
   @override
   SessionState build() {
-    final backend = ref.watch(fakeBackendProvider);
-    ref.listen(fakeBackendChangesProvider, (_, __) {
+    final backend = ref.watch(backendProvider);
+    bool disposed = false;
+    ref.onDispose(() => disposed = true);
+    if (backend is HttpBackend && backend.currentMe == null) {
+      Future.microtask(() async {
+        try {
+          await backend.restoreSession();
+          if (!disposed && state.me == null && backend.currentMe != null) {
+            state = SessionState(me: backend.currentMe);
+          }
+        } catch (_) {/* Login stays available when restoration fails. */}
+      });
+    }
+    ref.listen(backendChangesProvider, (_, __) {
       final me = backend.currentMe;
-      if (me != null && state.me != null) state = SessionState(me: me);
+      if (state.me != null) state = SessionState(me: me);
     });
     return SessionState(me: backend.currentMe);
   }
@@ -26,12 +39,10 @@ class SessionController extends Notifier<SessionState> {
   void setMe(Me me) => state = SessionState(me: me);
 
   void signOut() {
-    ref.read(fakeBackendProvider).logout();
+    ref.read(backendProvider).logout();
     state = const SessionState();
   }
 }
 
-final sessionControllerProvider = NotifierProvider<SessionController, SessionState>(SessionController.new);
-
-/// Прокси-стрим изменений backend для перерасчёта me.
-final fakeBackendChangesProvider = StreamProvider<void>((ref) => ref.watch(fakeBackendProvider).changes);
+final sessionControllerProvider =
+    NotifierProvider<SessionController, SessionState>(SessionController.new);

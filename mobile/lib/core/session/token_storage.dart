@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:uuid/uuid.dart';
 
 /// Хранилище access/refresh токенов и device_id. По умолчанию — flutter_secure_storage.
 class TokenStorage {
@@ -27,7 +28,7 @@ class TokenStorage {
   Future<String> ensureDeviceId() async {
     final existing = await _storage.read(key: _deviceKey);
     if (existing != null) return existing;
-    final id = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+    final id = const Uuid().v4();
     await _storage.write(key: _deviceKey, value: id);
     return id;
   }

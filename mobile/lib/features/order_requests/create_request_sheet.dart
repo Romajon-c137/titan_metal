@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/errors/problem.dart';
-import '../../core/fake/fake_backend.dart';
+import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../design_system/tokens.dart';
 
@@ -62,7 +62,7 @@ class _CreateRequestFormState extends ConsumerState<CreateRequestForm> {
           return;
         }
       }
-      await ref.read(fakeBackendProvider).createRequest(
+      await ref.read(backendProvider).createRequest(
             orderId: widget.args.order.id,
             kind: widget.args.kind,
             comment: _comment.text,

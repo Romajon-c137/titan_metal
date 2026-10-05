@@ -187,6 +187,9 @@ Constraints:
 | created_by | FK User | PROTECT |
 | version | int | начинается с 1, +1 при каждом изменении |
 | is_extra | bool | default false; заказ получен сверх лимита по одобренному запросу `extra_order` (ADR-0017); сбрасывается при возврате в `new` |
+| total_amount | int | default 0, ≥ 0; итоговая сумма клиента, в сомах (ADR-0018) |
+| advance_amount | int | default 0, ≥ 0; аванс от клиента |
+| employee_amount | int | default 0, ≥ 0; сумма к выплате исполнителю |
 | last_return_reason | varchar(500) | blank; денормализация для UI |
 | created_at, updated_at | | |
 | taken_at, submitted_at, completed_at, cancelled_at | timestamptz | null |
@@ -195,6 +198,7 @@ Constraints (все обязательны, это последний рубеж
 - `order_number_unique_per_org`: `UniqueConstraint(organization, number)`.
 - `one_primary_order_per_assignee`: `UniqueConstraint(fields=[assignee], condition=Q(status="in_progress", is_extra=False))` — не больше одного **основного** заказа в работе.
 - `order_new_is_not_extra`: `CHECK (status <> 'new' OR NOT is_extra)`.
+- `order_amounts_non_negative`: `CHECK (total_amount >= 0 AND advance_amount >= 0 AND employee_amount >= 0)`.
 - `order_new_has_no_assignee`: `CHECK (status <> 'new' OR assignee_id IS NULL)`.
 - `order_active_has_assignee`: `CHECK (status NOT IN ('in_progress','review','completed') OR assignee_id IS NOT NULL)`.
 - `order_status_valid`: `CHECK (status IN (...))`.

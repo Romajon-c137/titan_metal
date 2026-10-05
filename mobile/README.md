@@ -1,55 +1,55 @@
-# Custom Messenger — Flutter клиент
+# Titan Metal — Flutter клиент
 
-Мобильный клиент CRM для сотрудников и администратора. Проект работает **без backend**: все данные лежат в памяти (`lib/core/fake/fake_backend.dart`) и полностью воспроизводят правила из [`docs/architecture/03-orders.md`](../docs/architecture/03-orders.md) и [`docs/architecture/05-auth.md`](../docs/architecture/05-auth.md). Когда появится Django-сервер, `fake_backend` меняется на реальный `ApiClient` — точки замены изолированы.
+Рабочий клиент Django API `https://api.nerj.glasscenter.kg`. Демо-backend используется только в тестах. Входить нужно действующей учётной записью организации; старые демо-пароли не относятся к серверу.
 
-## Что покрыто
+## Сборка на Mac и установка на iPhone
 
-- **Дизайн-система.** Цвета, типографика (Rubik/Nunito через `google_fonts`), карточки, кнопки, чипы, темы «светлая»/«тёмная» — по `docs/references/design-system.md`.
-- **Роутинг.** `go_router` + `StatefulShellRoute` с пятью вкладками: **Главная**, **Чаты**, **Заказы**, **Запросы**, **Ещё**. Редирект на `/login`, пока сотрудник не вошёл.
-- **Вход.**
-  - `/login` — телефон + пароль. Для «нового устройства» и «первый вход» — 202 + переход на `/otp` с 6-значным кодом.
-  - `/otp` — код из WhatsApp. Для `login` сразу выдаёт токены, для `activate`/`reset_password` — переводит на `/set-password`.
-  - `/set-password` — задать пароль после активации.
-- **Заказы.** Список по вкладкам `Новый / В работе / На проверке / Завершён`, фильтр по району, карточки в двух режимах (`limited` / `full`) — сотрудник в списке `new` не видит адрес и телефон клиента. Действия из карточки: `take`, `assign`, `unassign`, `submit`, `approve`, `return` (в общий список или тому же исполнителю), `cancel`, `edit`. Создание заказа администратором.
-- **Назначение.** BottomSheet со списком сотрудников: свободные вверху, занятые с бейджем «N заказов в работе».
-- **Запросы.** Раздел «Запросы» для админа (все запросы организации) и сотрудника (свои). Виды: `extra_order`, `cancel`, `change`, `release`. Одобрение применяет действие в fake-backend по тем же правилам, что и прямые действия админа.
-- **Дополнительный заказ.** У сотрудника с активным заказом на карточке нового заказа вместо «Взять» появляется «Запросить дополнительно». Админ одобряет — у сотрудника два заказа в работе, второй с бейджем «Дополнительный».
-- **Чаты.** Список диалогов, экран диалога с сообщениями и отправкой. Сотрудник видит только чат клиента своего активного заказа.
-- **Контакты.** Только для админа: поиск по имени и цифрам номера.
-- **Профиль и выход.**
+В репозитории уже есть `ios/`, Podfile, разрешения камеры, фото, микрофона и геолокации. Минимальная версия iOS — 13. Bundle ID — `kg.glasscenter.customMessenger`.
 
-## Демо-логины
-
-| Роль | Телефон | Пароль |
-|---|---|---|
-| Администратор | `+996 700 000 001` | `admin1234` |
-| Сотрудник #1 | `+996 700 000 002` | `employee1` |
-| Сотрудник #2 | `+996 700 000 003` | `employee2` |
-
-Код из WhatsApp в fake-режиме всегда `123456` (и подсказан на экране `/otp`).
-
-## Что запускается
+Один раз установите полный Xcode из App Store, запустите его и установите предложенные компоненты iOS. При необходимости выберите Xcode:
 
 ```bash
-cd mobile
-flutter pub get
-flutter run -d chrome        # веб
-flutter run -d windows       # десктоп для быстрой демонстрации
-flutter run                  # подключённое iOS/Android устройство
+sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -runFirstLaunch
 ```
 
-Проект писался без установленного Flutter SDK: пожалуйста, поставьте Flutter (`>=3.24`), выполните `flutter pub get`. Если `flutter analyze` найдёт мелочи — исправьте на месте, шаблон рассчитан на стандартный Flutter 3.24+.
+Для воспроизводимости используйте Flutter **3.24.5 / Dart 3.5.4** — именно этой версией проверен код и создан iOS-проект. Установка SDK: https://docs.flutter.dev/install/archive. CocoaPods: `brew install cocoapods`, если Homebrew уже установлен. Совместимость этого старого Flutter с вашим Xcode и iPhone пока не проверена: если потребуется обновление Flutter, обновляйте зависимости отдельно и повторите проверки, не удаляя lockfile.
 
-## Что ещё нужно доделать (следующие итерации)
+После клонирования, из корня репозитория:
 
-- **Real API-клиент.** `lib/core/api/api_client.dart` уже готов (Dio + Idempotency-Key + Bearer). Осталось написать репозитории поверх `ApiClient` и в `env.dev()` выставить `useFakeBackend = false`. Проще всего сгенерировать модели/клиента прямо из `contracts/openapi.yaml` через `openapi_generator` в отдельной задаче.
-- **Real-time.** `wss://<host>/ws/v1/events` — Riverpod-провайдер `EventsStream` с восстановлением по `after=<seq>`.
-- **Push-уведомления** (FCM/APNs) под события `order.*` и `order_request.*`.
-- **Edit заказа админом**, история переходов, улучшенный экран деталей запроса `change` с previews «было → стало».
-- **Медиа в чатах.** Сейчас только текст: фото/документы/голосовые — фаза 7 backend.
+```bash
+cd mobile && bash scripts/ios.sh prepare
+```
 
-## Как заменить fake на реальный backend
+Откроется Xcode. В **Runner → Signing & Capabilities** выберите вашу **Team** (Apple ID добавляется в Xcode → Settings → Accounts). Automatic signing оставьте включённым. Если Apple сообщает, что Bundle ID занят, смените его на уникальный в Runner. Эти персональные настройки невозможно подготовить на Windows без вашей учётной записи Apple.
 
-1. В `env.dart` включить `useFakeBackend = false` и передать нужный `apiBaseUrl`.
-2. Создать `lib/features/*/data/*_repository.dart` реализации поверх `ApiClient` и завести их через Riverpod-провайдеры с `ref.watch(envProvider).useFakeBackend ? fake : real`.
-3. Экраны трогать не нужно: они уже работают с интерфейсами `Order`, `OrderRequest`, `Contact` и т.д.
+Подключите iPhone кабелем, подтвердите доверие Mac и включите **Settings → Privacy & Security → Developer Mode** на телефоне. Возьмите ID телефона из вывода `flutter devices` и выполните:
+
+```bash
+bash scripts/ios.sh run DEVICE_ID
+```
+
+Скрипт соберёт release и установит приложение на выбранный iPhone. Сборка подключается к рабочему API. Для первого входа может понадобиться подтверждение нового устройства через WhatsApp.
+
+## Дополнительные команды
+
+```bash
+bash scripts/ios.sh check  # анализ, тесты, сборка iOS без подписи
+bash scripts/ios.sh ipa    # development IPA при настроенной подписи
+```
+
+IPA появляется в `build/ios/ipa/`. Возможность экспорта зависит от вашей Apple Team и provisioning profile; для обычного личного телефона предпочтительнее команда `run`. Персональная Team, сертификаты и ключи в репозиторий не включены. При Personal Team Apple ограничивает срок действия установки.
+
+## Проверки и ограничения
+
+```bash
+flutter pub get --enforce-lockfile
+flutter analyze --no-fatal-infos
+flutter test
+```
+
+Замечания анализатора уровня info сейчас относятся к оформлению; ошибки и warnings остаются блокирующими. iOS-сборка требует проверки на Mac: на Windows можно проверить Dart и Flutter тесты, но не Xcode, CocoaPods и подпись.
+
+Звонки через PortSIP поддерживаются только Android native bridge. На iOS эта кнопка скрыта; подключение iOS PortSIP — отдельная работа. Текстовые чаты, медиа, заказы и прочий Dart-код включены в iOS-сборку; камеру, голосовые, геолокацию, файлы и повторный вход после перезапуска проверьте на реальном телефоне.
+
+Официальные инструкции: https://docs.flutter.dev/platform-integration/ios/setup и https://docs.flutter.dev/deployment/ios.

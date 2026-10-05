@@ -12,7 +12,7 @@ class CustomMessengerApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     return MaterialApp.router(
-      title: 'Custom Messenger',
+      title: 'Titan Metal',
       debugShowCheckedModeBanner: false,
       routerConfig: router,
       theme: buildLightTheme(),
