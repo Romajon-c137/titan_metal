@@ -78,13 +78,16 @@ class CallListView(APIView):
         if call_status in {"answered", "missed", "busy", "failed"}:
             calls = calls.filter(status=call_status)
         if query:
-            calls = calls.filter(
+            conditions = (
                 Q(source__icontains=query)
                 | Q(destination__icontains=query)
-                | Q(client_phone__icontains=re.sub(r"\D", "", query))
                 | Q(contact__display_name__icontains=query)
                 | Q(employee__full_name__icontains=query)
             )
+            digits = re.sub(r"\D", "", query)
+            if digits:
+                conditions |= Q(client_phone__icontains=digits)
+            calls = calls.filter(conditions)
         date_from = parse_date(request.query_params.get("from", ""))
         date_to = parse_date(request.query_params.get("to", ""))
         if date_from:

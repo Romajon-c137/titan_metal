@@ -1,14 +1,18 @@
 from django.test import TestCase
+
+from apps.accounts.enums import MasterGroup
 from apps.accounts.models import Organization, User
 from apps.contacts.models import Contact
 from apps.contacts.selectors import visible_contacts
 from apps.conversations.models import Conversation
 from apps.conversations.policy import visible_conversations
+from apps.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from apps.districts.models import District
 from apps.whatsapp.models import WhatsAppInstance
-from apps.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+
+from . import request_services, services
 from .models import Order
-from . import services, request_services
+from .selectors import visible_orders
 from .serializers import serialize_order
 
 
@@ -59,6 +63,41 @@ class EmployeeAccessTests(TestCase):
         self.assertIsNone(serialize_order(self.employee, self.order)["conversation_id"])
         self.assertEqual(serialize_order(self.admin, self.order)["conversation_id"], self.chat.id)
 
+    def test_new_orders_are_visible_only_to_the_selected_group(self):
+        street_employee = User.objects.create(
+            organization=self.org,
+            phone="+996700000009",
+            role="employee",
+            work_group=MasterGroup.STREET,
+        )
+        self.order.work_group = MasterGroup.STREET
+        self.order.save(update_fields=["work_group"])
+
+        self.assertFalse(visible_orders(self.employee).filter(pk=self.order.id).exists())
+        self.assertTrue(visible_orders(street_employee).filter(pk=self.order.id).exists())
+        with self.assertRaises(NotFound):
+            services.take_order(actor=self.employee, order_id=self.order.id)
+
+    def test_admin_can_assign_only_an_employee_from_the_order_group(self):
+        street_employee = User.objects.create(
+            organization=self.org,
+            phone="+996700000008",
+            role="employee",
+            work_group=MasterGroup.STREET,
+        )
+        self.order.work_group = MasterGroup.STREET
+        self.order.save(update_fields=["work_group"])
+
+        with self.assertRaises(ValidationFailed):
+            services.assign_order(
+                actor=self.admin, order_id=self.order.id, assignee_id=self.employee.id
+            )
+        services.assign_order(
+            actor=self.admin, order_id=self.order.id, assignee_id=street_employee.id
+        )
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.assignee_id, street_employee.id)
+
     def test_employee_cannot_cancel_or_edit_and_request_needs_admin_approval(self):
         services.take_order(actor=self.employee, order_id=self.order.id)
         with self.assertRaises(Forbidden):
@@ -80,9 +119,42 @@ class EmployeeAccessTests(TestCase):
         )
         with self.assertRaises(NotFound):
             request_services.approve_request(actor=other_admin, request_id=req.id)
-        request_services.approve_request(actor=self.admin, request_id=req.id)
+        with self.assertRaises(ValidationFailed):
+            request_services.approve_request(actor=self.admin, request_id=req.id)
+        request_services.approve_request(
+            actor=self.admin, request_id=req.id, cancel_action="delete"
+        )
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, "cancelled")
+
+    def test_admin_can_move_cancel_request_back_to_new(self):
+        from django.utils import timezone
+
+        services.take_order(actor=self.employee, order_id=self.order.id)
+        req = request_services.create_request(
+            actor=self.employee,
+            order_id=self.order.id,
+            kind="cancel",
+            comment="Вернуть заказ другому мастеру",
+        )
+        self.order.status = "review"
+        self.order.submitted_at = timezone.now()
+        self.order.final_amount = 12000
+        self.order.save(update_fields=["status", "submitted_at", "final_amount"])
+
+        request_services.approve_request(
+            actor=self.admin, request_id=req.id, cancel_action="move_to_new"
+        )
+
+        self.order.refresh_from_db()
+        req.refresh_from_db()
+        self.assertEqual(self.order.status, "new")
+        self.assertIsNone(self.order.assignee_id)
+        self.assertIsNone(self.order.taken_at)
+        self.assertIsNone(self.order.submitted_at)
+        self.assertIsNone(self.order.final_amount)
+        self.assertEqual(req.status, "approved")
+        self.assertEqual(req.resolution_comment, "Заказ возвращён в «Новые»")
 
     def test_busy_employee_cannot_take_another_order(self):
         services.take_order(actor=self.employee, order_id=self.order.id)
@@ -101,11 +173,12 @@ class EmployeeAccessTests(TestCase):
         self.assertEqual(second.status, "new")
 
     def test_admin_can_attach_photo_to_new_unassigned_order(self):
-        from tempfile import TemporaryDirectory
-        from django.test import override_settings
-        from django.core.files.uploadedfile import SimpleUploadedFile
-        from rest_framework.test import APIClient
         import base64
+        from tempfile import TemporaryDirectory
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from rest_framework.test import APIClient
 
         png = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOioAAAAASUVORK5CYII="
@@ -194,20 +267,31 @@ class EmployeeAccessTests(TestCase):
 class CompletionWorkflowTests(TestCase):
     def setUp(self):
         EmployeeAccessTests.setUp(self)
-        from .models_attachments import OrderAttachment
         from apps.contacts.models import ContactPhone
+
+        from .models_attachments import OrderAttachment
+
         self.phone = "+996700000099"
-        ContactPhone.objects.create(organization=self.org, contact=self.contact, e164=self.phone, is_primary=True)
+        ContactPhone.objects.create(
+            organization=self.org, contact=self.contact, e164=self.phone, is_primary=True
+        )
         self.chat.wa_chat_id = self.phone[1:] + "@c.us"
         self.chat.contact = self.contact
         self.chat.last_message_preview = "Телефон " + self.phone
         self.chat.save()
         services.take_order(actor=self.employee, order_id=self.order.id)
         self.order.refresh_from_db()
-        self.report = OrderAttachment.objects.create(organization=self.org, order=self.order, kind="report", file="test-report.jpg", created_by=self.employee)
+        self.report = OrderAttachment.objects.create(
+            organization=self.org,
+            order=self.order,
+            kind="report",
+            file="test-report.jpg",
+            created_by=self.employee,
+        )
 
     def test_portsip_number_disclosed_only_for_allowed_active_chat(self):
         from rest_framework.test import APIClient
+
         client = APIClient()
         client.force_authenticate(self.employee)
         url = f"/api/v1/conversations/{self.chat.id}/call-target"
@@ -224,62 +308,119 @@ class CompletionWorkflowTests(TestCase):
         self.chat.save()
         self.assertEqual(client.get(url).status_code, 422)
 
-    def test_completion_requires_amount_and_preserves_initial_quote(self):
+    def test_employee_submits_report_and_admin_sets_final_amount(self):
         from .request_selectors import pending_count
-        with self.assertRaises(ValidationFailed):
-            services.submit_order(actor=self.employee, order_id=self.order.id)
-        order = services.submit_order(actor=self.employee, order_id=self.order.id, final_amount=12500, report_ids=[self.report.id])
+
+        order = services.submit_order(
+            actor=self.employee, order_id=self.order.id, report_ids=[self.report.id]
+        )
         self.assertEqual(order.status, "review")
-        self.assertEqual(order.final_amount, 12500)
+        self.assertIsNone(order.final_amount)
         self.assertEqual(order.total_amount, 0)
-        self.assertEqual(order.transitions.latest("id").changes, {"final_amount": 12500})
+        self.assertIsNone(order.transitions.latest("id").changes)
         self.assertEqual(pending_count(self.admin), 1)
         self.assertEqual(pending_count(self.employee), 0)
-        services.approve_order(actor=self.admin, order_id=order.id)
+        order = services.approve_order(actor=self.admin, order_id=order.id, final_amount=12500)
+        self.assertEqual(order.status, "completed")
+        self.assertEqual(order.final_amount, 12500)
+        self.assertEqual(order.transitions.latest("id").changes, {"final_amount": 12500})
         self.assertEqual(pending_count(self.admin), 0)
 
     def test_invalid_report_id_cannot_bypass_photo_requirement(self):
         self.report.delete()
         with self.assertRaises(ValidationFailed):
-            services.submit_order(actor=self.employee, order_id=self.order.id, final_amount=1, report_ids=[999999])
+            services.submit_order(actor=self.employee, order_id=self.order.id, report_ids=[999999])
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, "in_progress")
         self.assertIsNone(self.order.final_amount)
 
     def test_zero_amount_is_explicit_and_returned_report_can_be_resubmitted(self):
-        services.submit_order(actor=self.employee, order_id=self.order.id, final_amount=0)
-        services.return_order(actor=self.admin, order_id=self.order.id, reason="Исправьте отчёт", to_pool=False)
-        result = services.submit_order(actor=self.employee, order_id=self.order.id, final_amount=200)
-        self.assertEqual(result.final_amount, 200)
+        services.submit_order(actor=self.employee, order_id=self.order.id)
+        services.return_order(
+            actor=self.admin, order_id=self.order.id, reason="Исправьте отчёт", to_pool=False
+        )
+        result = services.submit_order(actor=self.employee, order_id=self.order.id)
+        self.assertIsNone(result.final_amount)
+        result = services.approve_order(actor=self.admin, order_id=self.order.id, final_amount=0)
+        self.assertEqual(result.final_amount, 0)
 
     def test_employee_receives_no_client_phone_metadata(self):
         from rest_framework.test import APIClient
+
         from apps.conversations.models import Message
-        Message.objects.create(organization=self.org, conversation=self.chat, direction="in", type="text", text="Номер " + self.phone)
+
+        Message.objects.create(
+            organization=self.org,
+            conversation=self.chat,
+            direction="in",
+            type="text",
+            text="Номер " + self.phone,
+        )
         client = APIClient()
         client.force_authenticate(self.employee)
-        for path in [f"/api/v1/orders/{self.order.id}", f"/api/v1/contacts/{self.contact.id}", "/api/v1/conversations", f"/api/v1/conversations/{self.chat.id}/messages"]:
+        for path in [
+            f"/api/v1/orders/{self.order.id}",
+            "/api/v1/conversations",
+            f"/api/v1/conversations/{self.chat.id}/messages",
+        ]:
             response = client.get(path)
             self.assertEqual(response.status_code, 200, path)
             self.assertNotIn(self.phone, str(response.data), path)
             self.assertNotIn(self.phone[1:], str(response.data), path)
         self.contact.display_name = self.phone
         self.contact.save()
-        self.assertEqual(serialize_order(self.employee, self.order)["contact"]["display_name"], "Клиент")
-        self.assertEqual(serialize_order(self.admin, self.order)["contact"]["primary_phone"], self.phone)
+        self.assertEqual(
+            serialize_order(self.employee, self.order)["contact"]["display_name"], "Клиент"
+        )
+        self.assertEqual(
+            serialize_order(self.admin, self.order)["contact"]["primary_phone"], self.phone
+        )
 
-    def test_submit_api_rejects_missing_negative_and_invalid_amount(self):
+    def test_submit_api_accepts_photo_only_and_approve_requires_amount(self):
         import uuid
+
         from rest_framework.test import APIClient
+
         client = APIClient()
         client.force_authenticate(self.employee)
-        for data in [{}, {"final_amount": -1}, {"final_amount": "oops"}, {"final_amount": 2147483648}, {"final_amount": 1, "report_ids": ["oops"]}]:
-            response = client.post(f"/api/v1/orders/{self.order.id}/submit", data, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()))
+        for data in [{"report_ids": ["oops"]}, {"report_ids": [999999]}]:
+            response = client.post(
+                f"/api/v1/orders/{self.order.id}/submit",
+                data,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            )
             self.assertEqual(response.status_code, 422, str(response.data))
-        response = client.post(f"/api/v1/orders/{self.order.id}/submit", {"final_amount": 12500, "report_ids": [self.report.id]}, format="json", HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()))
+        response = client.post(
+            f"/api/v1/orders/{self.order.id}/submit",
+            {"report_ids": [self.report.id]},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 200, str(response.data))
+        self.assertIsNone(response.data["final_amount"])
+        client.force_authenticate(self.admin)
+        for data in [
+            {},
+            {"final_amount": -1},
+            {"final_amount": "oops"},
+            {"final_amount": 2147483648},
+        ]:
+            response = client.post(
+                f"/api/v1/orders/{self.order.id}/approve",
+                data,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            )
+            self.assertEqual(response.status_code, 422, str(response.data))
+        response = client.post(
+            f"/api/v1/orders/{self.order.id}/approve",
+            {"final_amount": 12500},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
         self.assertEqual(response.status_code, 200, str(response.data))
         self.assertEqual(response.data["final_amount"], 12500)
-
 
 
 class MissingConversationAccessTests(TestCase):
@@ -288,6 +429,7 @@ class MissingConversationAccessTests(TestCase):
 
     def test_employee_can_open_and_send_to_client_chat_without_explicit_order_chat(self):
         from apps.conversations.policy import can_send
+
         self.chat.contact = self.contact
         self.chat.save()
         self.order.conversation_id = None
@@ -295,7 +437,9 @@ class MissingConversationAccessTests(TestCase):
         services.take_order(actor=self.employee, order_id=self.order.id)
         self.order.refresh_from_db()
         self.assertTrue(can_send(self.employee, self.chat))
-        self.assertEqual(serialize_order(self.employee, self.order)["conversation_id"], self.chat.id)
+        self.assertEqual(
+            serialize_order(self.employee, self.order)["conversation_id"], self.chat.id
+        )
         self.assertIsNone(serialize_order(self.employee, self.order)["contact"]["primary_phone"])
         self.order.status = "review"
         self.order.save()
@@ -303,12 +447,18 @@ class MissingConversationAccessTests(TestCase):
 
     def test_contact_fallback_does_not_expose_other_clients_or_other_organizations(self):
         from apps.conversations.policy import can_send
+
         self.chat.contact = self.contact
         self.chat.save()
         self.order.conversation_id = None
         self.order.save()
         services.take_order(actor=self.employee, order_id=self.order.id)
         stranger = Contact.objects.create(organization=self.org, display_name="Other client")
-        other_chat = Conversation.objects.create(organization=self.org, instance=self.chat.instance, contact=stranger, wa_chat_id="other@c.us")
+        other_chat = Conversation.objects.create(
+            organization=self.org,
+            instance=self.chat.instance,
+            contact=stranger,
+            wa_chat_id="other@c.us",
+        )
         self.assertFalse(can_send(self.employee, other_chat))
         self.assertTrue(can_send(self.employee, self.chat))

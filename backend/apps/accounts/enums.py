@@ -6,6 +6,12 @@ class Role(models.TextChoices):
     EMPLOYEE = "employee", "Сотрудник"
 
 
+class MasterGroup(models.TextChoices):
+    PRIMARY = "primary", "Основные мастера"
+    STREET = "street", "Уличный мастер"
+    WORKSHOP = "workshop", "Мастера Цеха"
+
+
 class OtpPurpose(models.TextChoices):
     ACTIVATE = "activate", "Активация"
     LOGIN = "login", "Вход с нового устройства"

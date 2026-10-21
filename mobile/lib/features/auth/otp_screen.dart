@@ -10,7 +10,11 @@ import '../../design_system/tokens.dart';
 import '../../design_system/widgets/phone_field.dart';
 
 class OtpArgs {
-  const OtpArgs({required this.phone, required this.purpose, required this.challengeId, this.debugCode});
+  const OtpArgs(
+      {required this.phone,
+      required this.purpose,
+      required this.challengeId,
+      this.debugCode});
   final String phone;
   final String purpose; // login | activate | reset_password
   final String challengeId;
@@ -41,7 +45,8 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     });
     try {
       final backend = ref.read(backendProvider);
-      final resp = await backend.otpVerify(challengeId: widget.args.challengeId, code: _code.text);
+      final resp = await backend.otpVerify(
+          challengeId: widget.args.challengeId, code: _code.text);
       if (!mounted) return;
       if (resp['password_setup_token'] != null) {
         context.pushReplacement(AppRoutes.setPassword, extra: {
@@ -72,9 +77,11 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Мы отправили код в WhatsApp', style: Theme.of(context).textTheme.headlineMedium),
+                  Text('Мы отправили код в WhatsApp',
+                      style: Theme.of(context).textTheme.headlineMedium),
                   const SizedBox(height: 6),
-                  Text('на номер ${widget.args.phone}', style: Theme.of(context).textTheme.bodyMedium),
+                  Text('на номер ${widget.args.phone}',
+                      style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: AppSpacing.l),
                   CodeInput(controller: _code, onSubmit: (_) => _verify()),
                   if (widget.args.debugCode != null) ...[
@@ -86,18 +93,25 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                         borderRadius: BorderRadius.circular(AppRadii.small),
                       ),
                       child: Text('Demo-код: ${widget.args.debugCode}',
-                          style: const TextStyle(color: AppColors.warning, fontWeight: FontWeight.w700)),
+                          style: const TextStyle(
+                              color: AppColors.warning,
+                              fontWeight: FontWeight.w800)),
                     ),
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: AppSpacing.m),
-                    Text(_error!, style: const TextStyle(color: AppColors.danger)),
+                    Text(_error!,
+                        style: const TextStyle(color: AppColors.danger)),
                   ],
                   const SizedBox(height: AppSpacing.l),
                   FilledButton(
                     onPressed: _busy ? null : _verify,
                     child: _busy
-                        ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
                         : const Text('Подтвердить'),
                   ),
                 ],

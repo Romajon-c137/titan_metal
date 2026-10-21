@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
+import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 
@@ -14,14 +15,16 @@ class MoreScreen extends ConsumerWidget {
     final session = ref.watch(sessionControllerProvider);
     final me = session.me;
     return Scaffold(
-      appBar: AppBar(title: const Text('Ещё')),
+      appBar: AppBar(toolbarHeight: 0, automaticallyImplyLeading: false),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.l),
         children: [
           _ProfileCard(
               name: me?.fullName ?? '',
               phone: me?.phone ?? '',
-              role: session.isAdmin ? 'Администратор' : 'Сотрудник'),
+              role: session.isAdmin
+                  ? 'Администратор'
+                  : 'Сотрудник · ${me?.workGroup.label ?? MasterGroup.primary.label}'),
           const SizedBox(height: AppSpacing.m),
           if (session.isAdmin)
             ListTile(
@@ -87,7 +90,7 @@ class _ProfileCard extends StatelessWidget {
                     style: const TextStyle(
                         color: AppColors.primary,
                         fontSize: 22,
-                        fontWeight: FontWeight.w700)),
+                        fontWeight: FontWeight.w800)),
               ),
               const SizedBox(width: AppSpacing.m),
               Expanded(

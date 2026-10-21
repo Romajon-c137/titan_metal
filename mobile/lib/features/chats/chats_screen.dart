@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/data/backend_provider.dart';
+import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import 'chat_section_switcher.dart';
+import 'order_status_avatar.dart';
 
 class ChatsScreen extends ConsumerStatefulWidget {
   const ChatsScreen({super.key});
@@ -30,7 +32,7 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _load();
     _refresh = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_active) _load();
+      if (_active && ModalRoute.of(context)?.isCurrent != false) _load();
     });
   }
 
@@ -60,7 +62,9 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _msg = 'Ошибка: $e');
+      setState(() => _msg = e is Problem
+          ? e.userMessage
+          : 'Не удалось загрузить чаты. Повторите попытку.');
     } finally {
       _loading = false;
     }
@@ -88,16 +92,11 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(
-          title: const Text('Сообщения',
-              style: TextStyle(fontWeight: FontWeight.w700)),
-          actions: [
-            IconButton(
-                tooltip: 'Обновить',
-                onPressed: _load,
-                icon: const Icon(Icons.refresh))
-          ],
+          toolbarHeight: 0,
+          automaticallyImplyLeading: false,
           bottom: PreferredSize(
-              preferredSize: Size.fromHeight(_searchVisible ? 120 : 60),
+              preferredSize: Size.fromHeight(
+                  (isAdmin ? 76 : 60) + (_searchVisible ? 64 : 0)),
               child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: Column(children: [
@@ -171,7 +170,8 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 18, vertical: 10),
                       horizontalTitleGap: 14,
-                      leading: CircleAvatar(
+                      leading: OrderStatusAvatar(
+                        status: c.latestOrderStatus,
                         radius: 27,
                         backgroundColor: const Color(0xFFE0EFFE),
                         child: c.isGroup
@@ -179,15 +179,15 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
                             : Text(initial,
                                 style: const TextStyle(
                                     color: Color(0xFF1D75DD),
-                                    fontWeight: FontWeight.w700)),
+                                    fontWeight: FontWeight.w800)),
                       ),
                       title: Text(c.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontWeight: c.unreadCount > 0
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
                               fontSize: 16)),
                       subtitle: Padding(
                           padding: const EdgeInsets.only(top: 5),
@@ -241,7 +241,7 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
                                     style: const TextStyle(
                                         color: Colors.white,
                                         fontSize: 10,
-                                        fontWeight: FontWeight.w700)),
+                                        fontWeight: FontWeight.w800)),
                               ),
                             ],
                           ],

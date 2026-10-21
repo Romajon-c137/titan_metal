@@ -1,3 +1,4 @@
+import 'order_status_avatar.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -41,6 +42,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final _scroll = ScrollController();
   Future<List<ChatMessage>>? _future;
   bool _sending = false;
+  bool _loadingMessages = false;
   final _recorder = AudioRecorder();
   Timer? _poll, _clock;
   bool _recording = false, _searching = false;
@@ -49,6 +51,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String _title = 'Чат', _query = '';
   String _phone = '';
   String _connectionState = '';
+  OrderStatus? _latestOrderStatus;
   int _pollCount = 0;
   int? _lastMessageId;
   bool _showNewMessages = false;
@@ -66,8 +69,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (backend is HttpBackend)
       backend.markChatRead(widget.conversationId).catchError((Object _) {});
     _poll = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_appActive && !_sending && !_recording) _load();
-      if (_appActive && ++_pollCount % 3 == 0) _loadTitle();
+      if (_appActive &&
+          ModalRoute.of(context)?.isCurrent != false &&
+          !_sending &&
+          !_recording) _load();
+      if (_appActive &&
+          ModalRoute.of(context)?.isCurrent != false &&
+          ++_pollCount % 12 == 0) _loadTitle();
     });
     _loadTitle();
   }
@@ -81,6 +89,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             _isGroup = c.isGroup;
             _phone = c.phone;
             _connectionState = c.connectionState;
+            _latestOrderStatus = c.latestOrderStatus;
           });
       }
     }).catchError((Object _) {});
@@ -145,8 +154,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   void _load() {
-    if (!mounted) return;
-    _future = ref.read(backendProvider).messagesFor(widget.conversationId);
+    if (!mounted || _loadingMessages) return;
+    _loadingMessages = true;
+    _future = ref
+        .read(backendProvider)
+        .messagesFor(widget.conversationId)
+        .whenComplete(() => _loadingMessages = false);
     setState(() {});
   }
 
@@ -539,7 +552,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       : () => _openClient(),
                   borderRadius: BorderRadius.circular(12),
                   child: Row(children: [
-                    CircleAvatar(
+                    OrderStatusAvatar(
+                        status: _latestOrderStatus,
                         radius: 19,
                         backgroundColor: const Color(0xffe2edff),
                         child: Text(
@@ -547,7 +561,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 ? '?'
                                 : _title.characters.first.toUpperCase(),
                             style: const TextStyle(
-                                fontSize: 17, fontWeight: FontWeight.w700))),
+                                fontSize: 17, fontWeight: FontWeight.w800))),
                     const SizedBox(width: 10),
                     Expanded(
                         child: Column(
@@ -557,7 +571,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.w700)),
+                                  fontSize: 17, fontWeight: FontWeight.w800)),
                           Text(
                               _connectionState == 'notAuthorized'
                                   ? 'WhatsApp отключён'
@@ -915,7 +929,7 @@ class _MessageBubble extends StatelessWidget {
                     style: const TextStyle(
                         color: Colors.white70,
                         fontSize: 11,
-                        fontWeight: FontWeight.w600)),
+                        fontWeight: FontWeight.w700)),
               ),
             if (msg.quotedText != null && msg.deletedAt == null)
               Container(
@@ -995,7 +1009,7 @@ class _MessageBubble extends StatelessWidget {
         Text('Опрос',
             style: TextStyle(color: color.withOpacity(.7), fontSize: 12)),
         Text(msg.text,
-            style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+            style: TextStyle(color: color, fontWeight: FontWeight.w700)),
         for (final option in msg.pollOptions)
           Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -1069,7 +1083,7 @@ class _MessageBubble extends StatelessWidget {
                             ? msg.locationName!
                             : 'Геолокация',
                         style: TextStyle(
-                            color: color, fontWeight: FontWeight.w700)),
+                            color: color, fontWeight: FontWeight.w800)),
                     Text(
                         '${msg.latitude!.toStringAsFixed(5)}, ${msg.longitude!.toStringAsFixed(5)}',
                         style: TextStyle(
@@ -1079,7 +1093,7 @@ class _MessageBubble extends StatelessWidget {
                         style: TextStyle(
                             color: isMine ? Colors.white : AppColors.primary,
                             fontSize: 11,
-                            fontWeight: FontWeight.w600)),
+                            fontWeight: FontWeight.w700)),
                   ],
                 ),
               ),
@@ -1146,7 +1160,7 @@ class _MediaTile extends StatelessWidget {
               Text(title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700)),
               const SizedBox(height: 2),
               Text(subtitle,
                   style:

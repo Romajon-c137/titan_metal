@@ -22,8 +22,10 @@ class ApiClient {
   static const _uuidHeader = 'X-Request-ID';
   static const _idempotency = 'Idempotency-Key';
 
-  Future<Map<String, dynamic>> get(String path, {Map<String, dynamic>? query}) async {
-    return _run(() => _dio.get<Map<String, dynamic>>(path, queryParameters: query));
+  Future<Map<String, dynamic>> get(String path,
+      {Map<String, dynamic>? query}) async {
+    return _run(
+        () => _dio.get<Map<String, dynamic>>(path, queryParameters: query));
   }
 
   Future<Map<String, dynamic>> post(
@@ -37,7 +39,9 @@ class ApiClient {
         path,
         data: body,
         queryParameters: query,
-        options: Options(headers: {if (idempotencyKey != null) _idempotency: idempotencyKey}),
+        options: Options(headers: {
+          if (idempotencyKey != null) _idempotency: idempotencyKey
+        }),
       ),
     );
   }
@@ -51,7 +55,9 @@ class ApiClient {
       () => _dio.patch<Map<String, dynamic>>(
         path,
         data: body,
-        options: Options(headers: {if (idempotencyKey != null) _idempotency: idempotencyKey}),
+        options: Options(headers: {
+          if (idempotencyKey != null) _idempotency: idempotencyKey
+        }),
       ),
     );
   }
@@ -59,7 +65,8 @@ class ApiClient {
   /// Свежий Idempotency-Key на новое действие пользователя.
   String newIdempotencyKey() => _uuid.v4();
 
-  Future<Map<String, dynamic>> _run(Future<Response<Map<String, dynamic>>> Function() action) async {
+  Future<Map<String, dynamic>> _run(
+      Future<Response<Map<String, dynamic>>> Function() action) async {
     try {
       final response = await action();
       return response.data ?? const {};
@@ -72,7 +79,8 @@ class ApiClient {
     if (e.response?.data is Map<String, dynamic>) {
       return Problem.fromJson(e.response!.data as Map<String, dynamic>);
     }
-    if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.connectionTimeout) {
+    if (e.type == DioExceptionType.connectionError ||
+        e.type == DioExceptionType.connectionTimeout) {
       return const NetworkProblem();
     }
     return Problem(

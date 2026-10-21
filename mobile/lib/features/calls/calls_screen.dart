@@ -165,15 +165,10 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         '${DateFormat('dd.MM').format(_from)} — ${DateFormat('dd.MM').format(_to)}';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Звонки'),
-        actions: [
-          IconButton(
-              tooltip: 'Обновить',
-              onPressed: _load,
-              icon: const Icon(Icons.refresh)),
-        ],
+        toolbarHeight: 0,
+        automaticallyImplyLeading: false,
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(60),
+          preferredSize: const Size.fromHeight(76),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Row(children: [
@@ -227,7 +222,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                              fontWeight: FontWeight.w700)))),
+                                              fontWeight: FontWeight.w800)))),
                               AudioMessagePlayer(
                                   key: ValueKey(_recordingUrl),
                                   url: _recordingUrl!,
@@ -272,7 +267,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w700))))),
+                                    fontWeight: FontWeight.w800))))),
                 const SizedBox(width: 8),
                 IconButton.outlined(
                     onPressed: _filters,
@@ -379,7 +374,7 @@ class _CallDay extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
           child: Text(label,
               style: const TextStyle(
-                  fontWeight: FontWeight.w700, color: Color(0xFF475467)))),
+                  fontWeight: FontWeight.w800, color: Color(0xFF475467)))),
       Card(
           clipBehavior: Clip.antiAlias,
           margin: EdgeInsets.zero,
@@ -418,7 +413,7 @@ class _CallTile extends StatelessWidget {
                 child: Row(children: [
                   Text(DateFormat('HH:mm').format(call.startedAt.toLocal()),
                       style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w700))
+                          fontSize: 12, fontWeight: FontWeight.w800))
                 ])),
             title: Row(children: [
               CircleAvatar(
@@ -438,7 +433,7 @@ class _CallTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w700)))
+                          fontSize: 14, fontWeight: FontWeight.w800)))
             ]),
             trailing: call.recordingAvailable
                 ? TextButton.icon(
@@ -495,12 +490,12 @@ class _Detail extends StatelessWidget {
                 style: const TextStyle(
                     color: Color(0xFF667085),
                     fontSize: 12,
-                    fontWeight: FontWeight.w600))),
+                    fontWeight: FontWeight.w700))),
         Expanded(
             child: Text(value.isEmpty ? '—' : value,
                 textAlign: TextAlign.right,
                 style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)))
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)))
       ]));
 }
 

@@ -4,7 +4,8 @@ import 'package:intl/intl.dart';
 
 /// Ввод денежной суммы в сомах. Разделяет тысячи пробелами прямо в поле.
 class MoneyField extends StatefulWidget {
-  const MoneyField({super.key, required this.controller, required this.label, this.hint});
+  const MoneyField(
+      {super.key, required this.controller, required this.label, this.hint});
   final TextEditingController controller;
   final String label;
   final String? hint;
@@ -19,7 +20,10 @@ class _MoneyFieldState extends State<MoneyField> {
     return TextFormField(
       controller: widget.controller,
       keyboardType: const TextInputType.numberWithOptions(decimal: false),
-      inputFormatters: [FilteringTextInputFormatter.digitsOnly, _ThousandsFormatter()],
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        _ThousandsFormatter()
+      ],
       decoration: InputDecoration(
         labelText: widget.label,
         hintText: widget.hint,
@@ -33,12 +37,15 @@ class _MoneyFieldState extends State<MoneyField> {
 class _ThousandsFormatter extends TextInputFormatter {
   final _fmt = NumberFormat('#,###', 'ru_RU');
   @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
     final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) return newValue.copyWith(text: '');
     final n = int.parse(digits);
     final formatted = _fmt.format(n).replaceAll(',', ' ');
-    return TextEditingValue(text: formatted, selection: TextSelection.collapsed(offset: formatted.length));
+    return TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length));
   }
 }
 

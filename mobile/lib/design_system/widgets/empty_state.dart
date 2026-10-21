@@ -3,7 +3,12 @@ import 'package:flutter/material.dart';
 import '../tokens.dart';
 
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.title, this.subtitle, this.icon = Icons.inbox_outlined, this.action});
+  const EmptyState(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      this.icon = Icons.inbox_outlined,
+      this.action});
 
   final String title;
   final String? subtitle;
@@ -24,9 +29,13 @@ class EmptyState extends StatelessWidget {
             Text(title, style: text.titleMedium, textAlign: TextAlign.center),
             if (subtitle != null) ...[
               const SizedBox(height: AppSpacing.s),
-              Text(subtitle!, style: text.bodySmall, textAlign: TextAlign.center),
+              Text(subtitle!,
+                  style: text.bodySmall, textAlign: TextAlign.center),
             ],
-            if (action != null) ...[const SizedBox(height: AppSpacing.l), action!],
+            if (action != null) ...[
+              const SizedBox(height: AppSpacing.l),
+              action!
+            ],
           ],
         ),
       ),

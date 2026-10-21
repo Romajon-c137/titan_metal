@@ -7,7 +7,8 @@ import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 
 class SetPasswordScreen extends ConsumerStatefulWidget {
-  const SetPasswordScreen({super.key, required this.token, required this.phone});
+  const SetPasswordScreen(
+      {super.key, required this.token, required this.phone});
   final String token;
   final String phone;
 
@@ -35,7 +36,9 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
       _error = null;
     });
     try {
-      await ref.read(backendProvider).passwordSet(token: widget.token, password: _p1.text);
+      await ref
+          .read(backendProvider)
+          .passwordSet(token: widget.token, password: _p1.text);
       final me = ref.read(backendProvider).currentMe;
       if (me != null) ref.read(sessionControllerProvider.notifier).setMe(me);
     } on Problem catch (e) {
@@ -58,9 +61,11 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Придумайте пароль для входа', style: Theme.of(context).textTheme.headlineMedium),
+                  Text('Придумайте пароль для входа',
+                      style: Theme.of(context).textTheme.headlineMedium),
                   const SizedBox(height: 4),
-                  Text('${widget.phone} · минимум 8 символов', style: Theme.of(context).textTheme.bodySmall),
+                  Text('${widget.phone} · минимум 8 символов',
+                      style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: AppSpacing.l),
                   TextField(
                     controller: _p1,
@@ -71,17 +76,23 @@ class _SetPasswordScreenState extends ConsumerState<SetPasswordScreen> {
                   TextField(
                     controller: _p2,
                     obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Повторите пароль'),
+                    decoration:
+                        const InputDecoration(labelText: 'Повторите пароль'),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: AppSpacing.m),
-                    Text(_error!, style: const TextStyle(color: AppColors.danger)),
+                    Text(_error!,
+                        style: const TextStyle(color: AppColors.danger)),
                   ],
                   const SizedBox(height: AppSpacing.l),
                   FilledButton(
                     onPressed: _busy ? null : _submit,
                     child: _busy
-                        ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
                         : const Text('Готово'),
                   ),
                 ],

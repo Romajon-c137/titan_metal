@@ -52,7 +52,15 @@ class MeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("id", "full_name", "phone", "role", "organization", "active_order_ids")
+        fields = (
+            "id",
+            "full_name",
+            "phone",
+            "role",
+            "work_group",
+            "organization",
+            "active_order_ids",
+        )
 
     def get_active_order_ids(self, obj: User) -> list[int]:
         from apps.orders.selectors import active_order_ids  # локальный импорт — избежать циклов

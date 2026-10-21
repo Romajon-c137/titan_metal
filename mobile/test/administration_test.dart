@@ -8,6 +8,29 @@ import 'support/fake_backend.dart';
 
 class _AdminBackend extends FakeBackend {
   final writes = <Map<String, dynamic>>[];
+
+  @override
+  Future<Map<String, dynamic>> administrationRead(String path) async => {
+        'results': [
+          {
+            'id': 1,
+            'full_name': 'Администратор',
+            'phone': '+996700000001',
+            'role': 'admin',
+            'work_group': 'primary',
+            'is_active': true,
+          },
+          {
+            'id': 2,
+            'full_name': 'Мастер',
+            'phone': '+996700000002',
+            'role': 'employee',
+            'work_group': 'workshop',
+            'is_active': true,
+          },
+        ],
+      };
+
   @override
   Future<Map<String, dynamic>> administrationWrite(
       String path, Map<String, dynamic> fields,
@@ -92,6 +115,16 @@ void main() {
     expect(backend.writes.single['fields']['experience_years'], 8);
     expect(backend.writes.single['fields']['password'], 'StaffPass!2026');
     expect(find.text('Открыть'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('staff list shows blue group badges instead of access labels',
+      (tester) async {
+    await open(tester, const AdminListScreen(kind: 'team'));
+    expect(find.text('Администратор'), findsWidgets);
+    expect(find.text('Мастера Цеха'), findsOneWidget);
+    expect(find.textContaining('Доступ открыт'), findsNothing);
+    expect(find.textContaining('Доступ отключён'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

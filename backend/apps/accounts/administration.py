@@ -16,6 +16,7 @@ from apps.districts.models import District
 from apps.orders.models import Order
 from apps.orders.selectors import active_order_ids
 from apps.whatsapp.models import WhatsAppInstance
+from .enums import MasterGroup, Role
 from .models import User, Organization, Device, AdministrationAudit
 
 
@@ -44,7 +45,7 @@ def user_data(user):
     return {
         **{
             key: getattr(user, key)
-            for key in ("id", "full_name", "phone", "role", "is_active", "position", "note", "pbx_extension", "age", "experience_years", "photo")
+            for key in ("id", "full_name", "phone", "role", "work_group", "is_active", "position", "note", "pbx_extension", "age", "experience_years", "photo")
         },
         "active_order_ids": active_order_ids(user),
         "created_at": user.created_at.isoformat(),
@@ -74,6 +75,7 @@ class StaffInput(serializers.Serializer):
     full_name = serializers.CharField(min_length=2, max_length=120)
     phone = serializers.CharField(max_length=32)
     role = serializers.ChoiceField(choices=["admin", "employee"], required=False)
+    work_group = serializers.ChoiceField(choices=MasterGroup.choices, required=False)
     is_active = serializers.BooleanField(required=False)
     position = serializers.CharField(max_length=120, allow_blank=True, required=False)
     note = serializers.CharField(max_length=2000, allow_blank=True, required=False)
@@ -190,12 +192,22 @@ def save_staff(actor, data, pk=None):
             .exists()
         ):
             raise Conflict(code="last_admin", title="В компании должен остаться администратор")
-        if (
-            data.get("is_active") is False or data.get("role", user.role) != user.role
-        ) and Order.objects.filter(assignee=user, status__in=["in_progress", "review"]).exists():
+        changes_assignment = (
+            data.get("is_active") is False
+            or data.get("role", user.role) != user.role
+            or data.get("work_group", user.work_group) != user.work_group
+        )
+        if changes_assignment and Order.objects.filter(
+            assignee=user, status__in=["in_progress", "review"]
+        ).exists():
             raise Conflict(
                 code="employee_busy", title="Сначала переназначьте или завершите заказы сотрудника"
             )
+    effective_role = data.get("role", user.role)
+    if effective_role == Role.EMPLOYEE and pk is None and "work_group" not in data:
+        raise ValidationFailed(
+            {"work_group": [{"code": "required", "message": "Выберите группу мастера"}]}
+        )
     if User.objects.filter(phone=data.get("phone", user.phone)).exclude(pk=user.pk).exists():
         raise Conflict(code="phone_in_use", title="Этот номер уже используется")
     extension = data.get("pbx_extension", user.pbx_extension)
@@ -204,7 +216,8 @@ def save_staff(actor, data, pk=None):
     ).exclude(pk=user.pk).exists():
         raise Conflict(code="extension_in_use", title="Этот внутренний номер уже назначен")
     revoke = pk is not None and any(
-        key in data and data[key] != getattr(user, key) for key in ("phone", "role", "is_active")
+        key in data and data[key] != getattr(user, key)
+        for key in ("phone", "role", "work_group", "is_active")
     )
     password = data.get("password")
     for key, value in data.items():

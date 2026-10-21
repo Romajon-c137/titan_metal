@@ -581,10 +581,13 @@ class FakeBackend implements Backend {
         .toList();
     if (viewer.role == Role.admin) {
       if (o.status == OrderStatus.newOrder ||
-          o.status == OrderStatus.inProgress) actions.add(OrderAction.edit);
+          o.status == OrderStatus.inProgress ||
+          o.status == OrderStatus.review) actions.add(OrderAction.edit);
       if (o.status == OrderStatus.newOrder ||
           o.status == OrderStatus.inProgress) actions.add(OrderAction.assign);
       if (o.status == OrderStatus.inProgress) actions.add(OrderAction.unassign);
+      if (o.status == OrderStatus.completed)
+        actions.add(OrderAction.returnOrder);
       if (o.status == OrderStatus.review)
         actions
           ..add(OrderAction.approve)
@@ -661,7 +664,8 @@ class FakeBackend implements Backend {
     }).toList();
   }
 
-  Future<List<Employee>> employees({String? query}) async {
+  Future<List<Employee>> employees(
+      {String? query, MasterGroup? workGroup}) async {
     await _delay();
     final u = _currentUser;
     if (u == null || u.role != Role.admin) {
@@ -689,19 +693,23 @@ class FakeBackend implements Backend {
       final cmp = (a.isBusy ? 1 : 0).compareTo(b.isBusy ? 1 : 0);
       return cmp != 0 ? cmp : a.fullName.compareTo(b.fullName);
     });
+    final grouped = workGroup == null
+        ? list
+        : list.where((employee) => employee.workGroup == workGroup).toList();
     if (query != null && query.trim().isNotEmpty) {
       final q = query.toLowerCase();
-      return list
+      return grouped
           .where((e) =>
               e.fullName.toLowerCase().contains(q) || e.phone.contains(q))
           .toList();
     }
-    return list;
+    return grouped;
   }
 
   Future<List<Order>> listOrders(
       {Set<OrderStatus>? statuses,
       int? districtId,
+      int? contactId,
       bool onlyMine = false}) async {
     await _delay();
     final u = _currentUser!;
@@ -711,6 +719,8 @@ class FakeBackend implements Backend {
     }
     if (districtId != null)
       list = list.where((o) => o.district.id == districtId).toList();
+    if (contactId != null)
+      list = list.where((o) => o.contact?.id == contactId).toList();
     if (onlyMine) list = list.where((o) => o.assignee?.id == u.id).toList();
     list.sort((a, b) {
       final c = b.createdAt.compareTo(a.createdAt);
@@ -742,6 +752,7 @@ class FakeBackend implements Backend {
 
   Future<Order> createOrder({
     required String title,
+    required MasterGroup workGroup,
     required String description,
     required int districtId,
     required String address,
@@ -769,6 +780,7 @@ class FakeBackend implements Backend {
       status: OrderStatus.newOrder,
       access: OrderAccess.full,
       title: title.trim(),
+      workGroup: workGroup,
       district: district,
       version: 1,
       createdAt: now,
@@ -816,7 +828,8 @@ class FakeBackend implements Backend {
       );
     }
     if (o.status != OrderStatus.newOrder &&
-        o.status != OrderStatus.inProgress) {
+        o.status != OrderStatus.inProgress &&
+        o.status != OrderStatus.review) {
       throw Problem.local(
           code: 'invalid_transition',
           title: 'Нельзя редактировать в этом статусе',
@@ -827,6 +840,9 @@ class FakeBackend implements Backend {
           order.copyWith(version: order.version + 1, updatedAt: DateTime.now());
       if (fields.containsKey('title'))
         next = next.copyWith(title: (fields['title'] as String).trim());
+      if (fields.containsKey('work_group'))
+        next = next.copyWith(
+            workGroup: MasterGroupX.parse(fields['work_group'] as String?));
       if (fields.containsKey('description'))
         next = next.copyWith(
             description: (fields['description'] as String).trim());
@@ -996,7 +1012,8 @@ class FakeBackend implements Backend {
     return _serialize(_orderById(id), u);
   }
 
-  Future<Order> approveOrder({required int id, String comment = ''}) async {
+  Future<Order> approveOrder(
+      {required int id, required int finalAmount, String comment = ''}) async {
     await _delay();
     final u = _currentUser!;
     if (u.role != Role.admin)
@@ -1010,6 +1027,7 @@ class FakeBackend implements Backend {
         id,
         (order) => order.copyWith(
             status: OrderStatus.completed,
+            finalAmount: finalAmount,
             completedAt: DateTime.now(),
             version: order.version + 1));
     _appendTransition(
@@ -1028,6 +1046,17 @@ class FakeBackend implements Backend {
       throw Problem.local(
           code: 'forbidden_role', title: 'Только admin', status: 403);
     final o = _orderById(id);
+    if (o.status == OrderStatus.completed) {
+      _mutateOrder(
+          id,
+          (order) => order.copyWith(
+              status: OrderStatus.review,
+              clearCompletion: true,
+              lastReturnReason: reason,
+              version: order.version + 1));
+      _emit();
+      return _serialize(_orderById(id), u);
+    }
     if (o.status != OrderStatus.review)
       throw Problem.local(
           code: 'invalid_transition', title: 'Нельзя вернуть', status: 409);
@@ -1256,7 +1285,8 @@ class FakeBackend implements Backend {
     return _fillActions(req, u);
   }
 
-  Future<OrderRequest> approveRequest(int id, {String comment = ''}) async {
+  Future<OrderRequest> approveRequest(int id,
+      {String comment = '', String? cancelAction}) async {
     await _delay();
     final admin = _currentUser!;
     if (admin.role != Role.admin)
@@ -1276,9 +1306,18 @@ class FakeBackend implements Backend {
     try {
       switch (req.kind) {
         case RequestKind.cancel:
-          await cancelOrder(
-              id: order.id,
-              reason: 'Отмена по запросу №${req.id}: ${req.comment}');
+          if (cancelAction == 'delete') {
+            await cancelOrder(
+                id: order.id,
+                reason: 'Отмена по запросу №${req.id}: ${req.comment}');
+          } else if (cancelAction == 'move_to_new') {
+            await unassignOrder(
+                id: order.id,
+                reason: 'Возврат по запросу №${req.id}: ${req.comment}');
+          } else {
+            throw _validation(
+                'cancel_action', 'Выберите: удалить заказ или вернуть в новые');
+          }
         case RequestKind.release:
           await unassignOrder(
               id: order.id,
@@ -1318,7 +1357,13 @@ class FakeBackend implements Backend {
       status: RequestStatus.approved,
       resolvedBy: UserBrief(id: admin.id, fullName: admin.fullName),
       resolvedAt: DateTime.now(),
-      resolutionComment: comment.trim(),
+      resolutionComment: comment.trim().isNotEmpty
+          ? comment.trim()
+          : switch (cancelAction) {
+              'delete' => 'Заказ удалён',
+              'move_to_new' => 'Заказ возвращён в «Новые»',
+              _ => '',
+            },
     );
     _emit();
     return _fillActions(_requests[idx], admin);
@@ -1614,6 +1659,7 @@ extension OrderCopy on Order {
     OrderStatus? status,
     OrderAccess? access,
     String? title,
+    MasterGroup? workGroup,
     District? district,
     int? version,
     List<OrderAction>? allowedActions,
@@ -1634,6 +1680,8 @@ extension OrderCopy on Order {
     int? totalAmount,
     int? advanceAmount,
     int? employeeAmount,
+    int? finalAmount,
+    bool clearCompletion = false,
   }) {
     UserBrief? nextAssignee;
     if (assigneeId == null && assigneeName == null) {
@@ -1650,6 +1698,7 @@ extension OrderCopy on Order {
       status: status ?? this.status,
       access: access ?? this.access,
       title: title ?? this.title,
+      workGroup: workGroup ?? this.workGroup,
       district: district ?? this.district,
       version: version ?? this.version,
       createdAt: createdAt,
@@ -1663,7 +1712,7 @@ extension OrderCopy on Order {
       updatedAt: updatedAt ?? this.updatedAt,
       takenAt: takenAt ?? this.takenAt,
       submittedAt: submittedAt ?? this.submittedAt,
-      completedAt: completedAt ?? this.completedAt,
+      completedAt: clearCompletion ? null : completedAt ?? this.completedAt,
       cancelledAt: cancelledAt ?? this.cancelledAt,
       lastReturnReason: lastReturnReason ?? this.lastReturnReason,
       isExtra: isExtra ?? this.isExtra,
@@ -1671,6 +1720,7 @@ extension OrderCopy on Order {
       totalAmount: totalAmount ?? this.totalAmount,
       advanceAmount: advanceAmount ?? this.advanceAmount,
       employeeAmount: employeeAmount ?? this.employeeAmount,
+      finalAmount: clearCompletion ? null : finalAmount ?? this.finalAmount,
     );
   }
 
@@ -1682,6 +1732,7 @@ extension OrderCopy on Order {
         status: status,
         access: access,
         title: title,
+        workGroup: workGroup,
         district: district,
         version: version,
         createdAt: createdAt,
@@ -1703,6 +1754,7 @@ extension OrderCopy on Order {
         totalAmount: totalAmount,
         advanceAmount: advanceAmount,
         employeeAmount: employeeAmount ?? this.employeeAmount,
+        finalAmount: this.finalAmount,
       );
 
   Order copyWithLimited(
@@ -1714,6 +1766,7 @@ extension OrderCopy on Order {
         status: status,
         access: OrderAccess.limited,
         title: title,
+        workGroup: workGroup,
         district: district,
         version: version,
         createdAt: createdAt,

@@ -5,7 +5,7 @@ from .models import Order, OrderRequest, OrderTransition
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("number", "title", "status", "assignee", "district", "is_extra", "employee_amount", "created_at")
+    list_display = ("number", "title", "work_group", "status", "assignee", "district", "is_extra", "employee_amount", "created_at")
     list_filter = ("status", "is_extra", "district", "organization")
     search_fields = ("number", "title", "address")
     autocomplete_fields = ("assignee", "created_by", "contact", "district")

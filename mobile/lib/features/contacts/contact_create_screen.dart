@@ -22,9 +22,7 @@ class ContactCreateScreen extends ConsumerStatefulWidget {
 
 class _ContactCreateScreenState extends ConsumerState<ContactCreateScreen> {
   final _form = GlobalKey<FormState>();
-  final _name = TextEditingController(),
-      _phone = TextEditingController(),
-      _note = TextEditingController();
+  final _name = TextEditingController(), _phone = TextEditingController();
   bool _busy = false;
   bool _checkingWhatsApp = false;
   int _whatsAppCheckGeneration = 0;
@@ -46,7 +44,6 @@ class _ContactCreateScreenState extends ConsumerState<ContactCreateScreen> {
     _whatsAppDebounce?.cancel();
     _name.dispose();
     _phone.dispose();
-    _note.dispose();
     super.dispose();
   }
 
@@ -110,7 +107,7 @@ class _ContactCreateScreenState extends ConsumerState<ContactCreateScreen> {
       final contact = await ref.read(backendProvider).createContact(
           displayName: _name.text.trim(),
           phone: _phone.text,
-          note: _note.text.trim(),
+          note: '',
           createWhatsappChat: availability == WhatsAppAvailability.available);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
@@ -200,25 +197,16 @@ class _ContactCreateScreenState extends ConsumerState<ContactCreateScreen> {
                                               color: Theme.of(context)
                                                   .colorScheme
                                                   .error,
-                                              fontWeight: FontWeight.w600))
+                                              fontWeight: FontWeight.w700))
                                     ] else if (_whatsAppAvailability ==
                                         WhatsAppAvailability.available) ...[
                                       const SizedBox(height: 10),
                                       Text('WhatsApp найден',
                                           style: TextStyle(
                                               color: Colors.green.shade700,
-                                              fontWeight: FontWeight.w600))
+                                              fontWeight: FontWeight.w700))
                                     ],
                                     const SizedBox(height: 16),
-                                    TextFormField(
-                                        controller: _note,
-                                        enabled: !_busy,
-                                        minLines: 3,
-                                        maxLines: 5,
-                                        maxLength: 2000,
-                                        decoration: const InputDecoration(
-                                            labelText: 'Заметка',
-                                            counterText: '')),
                                     if (_error != null) ...[
                                       const SizedBox(height: 16),
                                       Text(_error!,

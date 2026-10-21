@@ -56,7 +56,7 @@ abstract class Backend {
   Future<Contact> contactFromChat(int conversationId);
   Future<Contact> saveContact(
       {required int id, required String displayName, String note = ''});
-  Future<List<Employee>> employees({String? query});
+  Future<List<Employee>> employees({String? query, MasterGroup? workGroup});
 
   // ---- calls
   Future<List<CallRecord>> calls({
@@ -70,11 +70,15 @@ abstract class Backend {
 
   // ---- orders
   Future<List<Order>> listOrders(
-      {Set<OrderStatus>? statuses, int? districtId, bool onlyMine = false});
+      {Set<OrderStatus>? statuses,
+      int? districtId,
+      int? contactId,
+      bool onlyMine = false});
   Future<Order> getOrder(int id);
   Future<OrderCounts> orderCounts();
   Future<Order> createOrder({
     required String title,
+    required MasterGroup workGroup,
     required String description,
     required int districtId,
     required String address,
@@ -96,7 +100,8 @@ abstract class Backend {
       int? requestId});
   Future<Order> unassignOrder({required int id, required String reason});
   Future<Order> submitOrder({required int id, String comment = ''});
-  Future<Order> approveOrder({required int id, String comment = ''});
+  Future<Order> approveOrder(
+      {required int id, required int finalAmount, String comment = ''});
   Future<Order> returnOrder(
       {required int id, required String reason, required bool toPool});
   Future<Order> cancelOrder({required int id, required String reason});
@@ -112,7 +117,8 @@ abstract class Backend {
     required String comment,
     Map<String, dynamic>? changes,
   });
-  Future<OrderRequest> approveRequest(int id, {String comment = ''});
+  Future<OrderRequest> approveRequest(int id,
+      {String comment = '', String? cancelAction});
   Future<OrderRequest> rejectRequest(int id, {required String reason});
   Future<OrderRequest> withdrawRequest(int id);
 

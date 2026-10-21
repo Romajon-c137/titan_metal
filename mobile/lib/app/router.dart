@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/session/session_controller.dart';
+import '../design_system/widgets/navigation_pill_item.dart';
 import '../core/data/backend_provider.dart';
 import '../features/auth/login_screen.dart';
 import '../features/administration/administration_screen.dart';
@@ -14,7 +15,6 @@ import '../features/chats/chats_screen.dart';
 import '../features/calls/calls_screen.dart';
 import '../features/contacts/contacts_screen.dart';
 import '../features/contacts/contact_edit_screen.dart';
-import '../features/home/home_screen.dart';
 import '../features/more/more_screen.dart';
 import '../features/order_requests/create_request_sheet.dart'
     show CreateRequestArgs;
@@ -25,11 +25,12 @@ import '../features/orders/order_details_screen.dart';
 import '../features/orders/orders_screen.dart';
 
 class AppRoutes {
+  static const startup = '/startup';
   static const login = '/login';
   static const otp = '/otp';
   static const setPassword = '/set-password';
 
-  static const home = '/';
+  static const home = '/orders';
   static const chats = '/chats';
   static const calls = '/calls';
   static const orders = '/orders';
@@ -53,13 +54,41 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshListenable: listenable,
     redirect: (context, state) {
       final session = ref.read(sessionControllerProvider);
+      if (session.isRestoring || session.restoreError != null) {
+        return state.matchedLocation == AppRoutes.startup
+            ? null
+            : AppRoutes.startup;
+      }
       final loggedIn = session.isAuthenticated;
+      if (state.matchedLocation == AppRoutes.startup) {
+        return loggedIn ? AppRoutes.home : AppRoutes.login;
+      }
       final authRoutes = {
         AppRoutes.login,
         AppRoutes.otp,
         AppRoutes.setPassword
       };
       final onAuth = authRoutes.contains(state.matchedLocation);
+      final id = state.pathParameters['id'];
+      if (id != null && (int.tryParse(id) == null || int.parse(id) <= 0)) {
+        return loggedIn ? AppRoutes.home : AppRoutes.login;
+      }
+      if (state.matchedLocation == AppRoutes.otp && state.extra is! OtpArgs) {
+        return AppRoutes.login;
+      }
+      if (state.matchedLocation == AppRoutes.setPassword) {
+        final extra = state.extra;
+        if (extra is! Map ||
+            extra['token'] is! String ||
+            extra['phone'] is! String) {
+          return AppRoutes.login;
+        }
+      }
+      if (state.uri.path == '/requests/new' &&
+          state.extra is! CreateRequestArgs) {
+        return loggedIn ? AppRoutes.requests : AppRoutes.login;
+      }
+
       if (!loggedIn && !onAuth) return AppRoutes.login;
       if (loggedIn && onAuth) return AppRoutes.home;
       if (loggedIn && !session.isAdmin && state.uri.path == AppRoutes.calls) {
@@ -77,6 +106,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
+      GoRoute(
+        path: AppRoutes.startup,
+        builder: (_, __) => const _StartupScreen(),
+      ),
       GoRoute(
           path: AppRoutes.administration,
           pageBuilder: (_, s) => NoTransitionPage(
@@ -116,10 +149,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
         ),
         routes: [
-          GoRoute(
-              path: AppRoutes.home,
-              pageBuilder: (_, s) =>
-                  NoTransitionPage(key: s.pageKey, child: const HomeScreen())),
+          GoRoute(path: '/', redirect: (_, __) => AppRoutes.orders),
           GoRoute(
             path: AppRoutes.chats,
             pageBuilder: (_, s) =>
@@ -212,7 +242,8 @@ class _MainShell extends ConsumerStatefulWidget {
   ConsumerState<_MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends ConsumerState<_MainShell> {
+class _MainShellState extends ConsumerState<_MainShell>
+    with WidgetsBindingObserver {
   Timer? _refresh;
   SessionState get session => widget.session;
   String get location => widget.location;
@@ -221,22 +252,28 @@ class _MainShellState extends ConsumerState<_MainShell> {
   @override
   void initState() {
     super.initState();
-    _refresh = Timer.periodic(const Duration(seconds: 10),
-        (_) => ref.invalidate(pendingNotificationsProvider));
+    WidgetsBinding.instance.addObserver(this);
+    _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        ref.invalidate(pendingNotificationsProvider);
+      }
+    });
   }
 
   @override
   void dispose() {
     _refresh?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed)
+      ref.invalidate(pendingNotificationsProvider);
+  }
+
   static const _all = <_NavItem>[
-    _NavItem(
-        branch: 0,
-        icon: Icons.dashboard_outlined,
-        selectedIcon: Icons.dashboard,
-        label: 'Главная'),
     _NavItem(
         branch: 1,
         icon: Icons.chat_bubble_outline,
@@ -244,8 +281,8 @@ class _MainShellState extends ConsumerState<_MainShell> {
         label: 'Чаты'),
     _NavItem(
         branch: 2,
-        icon: Icons.receipt_long_outlined,
-        selectedIcon: Icons.receipt_long,
+        icon: Icons.format_list_bulleted_rounded,
+        selectedIcon: Icons.format_list_bulleted_rounded,
         label: 'Заказы'),
     _NavItem(
         branch: 3,
@@ -315,8 +352,10 @@ class _MainShellState extends ConsumerState<_MainShell> {
                   children: [
                     for (var i = 0; i < visible.length; i++)
                       Expanded(
-                        child: _NavCell(
-                          item: visible[i],
+                        child: NavigationPillItem(
+                          icon: visible[i].icon,
+                          selectedIcon: visible[i].selectedIcon,
+                          label: visible[i].label,
                           selected: i == selectedIndex,
                           count: visible[i].branch == 3 ? pendingCount : 0,
                           radius: innerRadius,
@@ -336,74 +375,6 @@ class _MainShellState extends ConsumerState<_MainShell> {
                 ),
               ),
             ),
-    );
-  }
-}
-
-class _NavCell extends StatelessWidget {
-  const _NavCell({
-    required this.item,
-    required this.selected,
-    required this.radius,
-    required this.onTap,
-    this.count = 0,
-  });
-  final _NavItem item;
-  final bool selected;
-  final double radius;
-  final VoidCallback onTap;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final activeBg = isDark
-        ? theme.colorScheme.primary.withOpacity(0.18)
-        : const Color(0xFFE0EFFE);
-    final activeFg = theme.colorScheme.primary;
-    final idleFg = isDark ? const Color(0xFFB2BDD3) : const Color(0xFF6F7A94);
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(radius),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(radius),
-        splashColor: activeBg,
-        highlightColor: activeBg,
-        child: Container(
-          decoration: BoxDecoration(
-            color: selected ? activeBg : Colors.transparent,
-            borderRadius: BorderRadius.circular(radius),
-          ),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Badge(
-                isLabelVisible: count > 0,
-                label: Text(count > 99 ? '99+' : '$count'),
-                child: Icon(selected ? item.selectedIcon : item.icon,
-                    size: 22, color: selected ? activeFg : idleFg),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                item.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? activeFg : idleFg,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -429,4 +400,37 @@ class _RouterListenable extends ChangeNotifier {
         sessionControllerProvider, (_, __) => notifyListeners());
   }
   final Ref _ref;
+}
+
+class _StartupScreen extends ConsumerWidget {
+  const _StartupScreen();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(sessionControllerProvider);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: session.restoreError == null
+              ? const CircularProgressIndicator()
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                          'Не удалось восстановить сессию. Проверьте подключение.'),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: ref
+                            .read(sessionControllerProvider.notifier)
+                            .retryRestore,
+                        child: const Text('Повторить'),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
 }

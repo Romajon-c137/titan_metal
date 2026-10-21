@@ -44,6 +44,14 @@ class ContactListView(APIView):
 
 
 class ContactDetailView(APIView):
+    permission_classes = APIView.permission_classes + [IsAdmin]
+
+    def get(self, request: Request, pk: int) -> Response:
+        contact = visible_contacts(request.user).filter(pk=pk).first()
+        if contact is None:
+            raise NotFound()
+        return Response(ContactSerializer(contact, context={"request": request}).data)
+
     @idempotent
     def patch(self, request: Request, pk: int) -> Response:
         payload = ContactUpdateSerializer(data=request.data)
@@ -90,9 +98,3 @@ class WhatsAppCheckView(APIView):
                 "exists_whatsapp": exists,
             }
         )
-
-    def get(self, request: Request, pk: int) -> Response:
-        contact = visible_contacts(request.user).filter(pk=pk).first()
-        if contact is None:
-            raise NotFound()
-        return Response(ContactSerializer(contact, context={"request": request}).data)

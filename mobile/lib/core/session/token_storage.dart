@@ -11,6 +11,8 @@ class TokenStorage {
   static const _deviceKey = 'auth.device_id';
 
   final FlutterSecureStorage _storage;
+  int _generation = 0;
+  int get generation => _generation;
 
   Future<void> save({required String access, required String refresh}) async {
     await _storage.write(key: _accessKey, value: access);
@@ -21,6 +23,7 @@ class TokenStorage {
   Future<String?> readRefresh() => _storage.read(key: _refreshKey);
 
   Future<void> clear() async {
+    _generation++;
     await _storage.delete(key: _accessKey);
     await _storage.delete(key: _refreshKey);
   }

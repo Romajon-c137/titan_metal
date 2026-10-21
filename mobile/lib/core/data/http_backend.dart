@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
@@ -10,6 +11,7 @@ import '../errors/problem.dart';
 import '../models/models.dart';
 import '../session/token_storage.dart';
 import 'backend.dart';
+import 'session_interceptor.dart';
 
 /// HTTP-реализация Backend. Работает по контракту openapi.yaml.
 class HttpBackend implements Backend {
@@ -23,10 +25,15 @@ class HttpBackend implements Backend {
   final _bus = StreamController<void>.broadcast();
 
   Me? _me;
+  int _sessionEpoch = 0;
 
   @override
   Stream<void> get changes => _bus.stream;
-  void _emit() => _bus.add(null);
+  void _emit() {
+    if (!_bus.isClosed) _bus.add(null);
+  }
+
+  void dispose() => _bus.close();
 
   @override
   Me? get currentMe => _me;
@@ -58,19 +65,36 @@ class HttpBackend implements Backend {
   Future<List<T>> _runList<T>(Future<Response<dynamic>> Function() action,
       T Function(Map<String, dynamic>) itemParse) async {
     try {
-      final r = await action();
-      final data = r.data;
-      final list = data is Map<String, dynamic>
-          ? (data['results'] as List? ?? const [])
-          : (data as List? ?? const []);
-      return list.cast<Map<String, dynamic>>().map(itemParse).toList();
+      var response = await action();
+      final items = <T>[];
+      final seen = <String>{};
+      while (true) {
+        final data = response.data;
+        final list = data is Map<String, dynamic>
+            ? (data['results'] as List? ?? const [])
+            : (data as List? ?? const []);
+        items.addAll(list.cast<Map<String, dynamic>>().map(itemParse));
+        final cursor = data is Map<String, dynamic>
+            ? data['next_cursor'] as String?
+            : null;
+        if (cursor == null || cursor.isEmpty || !seen.add(cursor)) break;
+        response = await _dio.fetch<dynamic>(response.requestOptions.copyWith(
+          queryParameters: {
+            ...response.requestOptions.queryParameters,
+            'cursor': cursor
+          },
+        ));
+      }
+      return items;
     } on DioException catch (e) {
       throw _asProblem(e);
     }
   }
 
   Problem _asProblem(DioException e) {
-    if (e.response?.statusCode == 401 && _me != null) {
+    if (e.response?.statusCode == 401 &&
+        _me != null &&
+        !SessionInterceptor.publicPaths.contains(e.requestOptions.uri.path)) {
       _me = null;
       unawaited(_tokens.clear());
       _emit();
@@ -132,7 +156,8 @@ class HttpBackend implements Backend {
         'password': password,
         'device': {
           'device_id': deviceId,
-          'platform': 'android',
+          'platform':
+              defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
           'app_version': '1.0'
         },
       });
@@ -162,9 +187,11 @@ class HttpBackend implements Backend {
   }
 
   Future<void> _refreshMe() async {
+    final epoch = _sessionEpoch;
     try {
       final r = await _dio.get<dynamic>('/api/v1/me');
-      _me = Me.fromJson(r.data as Map<String, dynamic>);
+      if (epoch == _sessionEpoch)
+        _me = Me.fromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _asProblem(e);
     }
@@ -173,8 +200,14 @@ class HttpBackend implements Backend {
   Future<void> restoreSession() async {
     if (await _tokens.readAccess() == null &&
         await _tokens.readRefresh() == null) return;
-    await _refreshMe();
-    _emit();
+    try {
+      await _refreshMe();
+      _emit();
+    } on Problem catch (error) {
+      if (error.status != 401) rethrow;
+      await _tokens.clear();
+      _me = null;
+    }
   }
 
   @override
@@ -188,7 +221,8 @@ class HttpBackend implements Backend {
         'purpose': purpose,
         'device': {
           'device_id': deviceId,
-          'platform': 'android',
+          'platform':
+              defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
           'app_version': '1.0'
         },
       });
@@ -229,16 +263,22 @@ class HttpBackend implements Backend {
 
   @override
   Future<void> logout() async {
-    try {
-      final refresh = await _tokens.readRefresh();
-      if (refresh != null) {
-        await _dio.post<dynamic>('/api/v1/auth/logout',
-            data: {'refresh': refresh}, options: _idem());
-      }
-    } catch (_) {/* игнорируем — всё равно чистим локально */}
-    await _tokens.clear();
+    _sessionEpoch++;
     _me = null;
     _emit();
+    final refresh = await _tokens.readRefresh();
+    final access = await _tokens.readAccess();
+    await _tokens.clear();
+    try {
+      if (refresh != null) {
+        await _dio.post<dynamic>('/api/v1/auth/logout',
+            data: {'refresh': refresh},
+            options: Options(headers: {
+              'Idempotency-Key': _uuid.v4(),
+              if (access != null) 'Authorization': 'Bearer $access',
+            }));
+      }
+    } catch (_) {/* Local logout has already completed. */}
   }
 
   // ---- refs ------------------------------------------------------------
@@ -255,11 +295,13 @@ class HttpBackend implements Backend {
       Contact.fromJson);
 
   @override
-  Future<List<Employee>> employees({String? query}) => _runList(
-      () => _dio.get<dynamic>('/api/v1/employees', queryParameters: {
-            if (query != null && query.isNotEmpty) 'query': query
-          }),
-      Employee.fromJson);
+  Future<List<Employee>> employees({String? query, MasterGroup? workGroup}) =>
+      _runList(
+          () => _dio.get<dynamic>('/api/v1/employees', queryParameters: {
+                if (query != null && query.isNotEmpty) 'query': query,
+                if (workGroup != null) 'work_group': workGroup.wire,
+              }),
+          Employee.fromJson);
 
   @override
   Future<List<CallRecord>> calls({
@@ -345,11 +387,15 @@ class HttpBackend implements Backend {
 
   @override
   Future<List<Order>> listOrders(
-      {Set<OrderStatus>? statuses, int? districtId, bool onlyMine = false}) {
+      {Set<OrderStatus>? statuses,
+      int? districtId,
+      int? contactId,
+      bool onlyMine = false}) {
     final params = <String, dynamic>{};
     if (statuses != null && statuses.isNotEmpty)
       params['status'] = statuses.map((s) => s.wire).join(',');
     if (districtId != null) params['district_id'] = districtId;
+    if (contactId != null) params['contact_id'] = contactId;
     if (onlyMine) params['assignee'] = 'me';
     return _runList(
         () => _dio.get<dynamic>('/api/v1/orders', queryParameters: params),
@@ -367,6 +413,7 @@ class HttpBackend implements Backend {
   @override
   Future<Order> createOrder({
     required String title,
+    required MasterGroup workGroup,
     required String description,
     required int districtId,
     required String address,
@@ -380,6 +427,7 @@ class HttpBackend implements Backend {
       () => _dio.post<dynamic>('/api/v1/orders',
           data: {
             'title': title,
+            'work_group': workGroup.wire,
             'description': description,
             'district_id': districtId,
             'address': address,
@@ -441,8 +489,12 @@ class HttpBackend implements Backend {
       _action(id, 'submit', {'comment': comment});
 
   @override
-  Future<Order> approveOrder({required int id, String comment = ''}) =>
-      _action(id, 'approve', {'comment': comment});
+  Future<Order> approveOrder(
+          {required int id, required int finalAmount, String comment = ''}) =>
+      _action(id, 'approve', {
+        'final_amount': finalAmount,
+        'comment': comment,
+      });
 
   @override
   Future<Order> returnOrder(
@@ -518,8 +570,12 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<OrderRequest> approveRequest(int id, {String comment = ''}) =>
-      _requestAction(id, 'approve', {'comment': comment});
+  Future<OrderRequest> approveRequest(int id,
+          {String comment = '', String? cancelAction}) =>
+      _requestAction(id, 'approve', {
+        'comment': comment,
+        if (cancelAction != null) 'cancel_action': cancelAction,
+      });
 
   @override
   Future<OrderRequest> rejectRequest(int id, {required String reason}) =>
@@ -606,6 +662,9 @@ class HttpBackend implements Backend {
           : '+${(j['wa_chat_id'] as String? ?? '').split('@').first}',
       isGroup: j['kind'] == 'group',
       connectionState: j['connection_state'] as String? ?? '',
+      latestOrderStatus: OrderStatus.values
+          .where((s) => s.wire == j['latest_order_status'])
+          .firstOrNull,
       lastMessagePreview: (j['last_message_preview'] as String?) ?? '',
       lastMessageAt: lastAt,
       unreadCount: (j['unread_count'] as num?)?.toInt() ?? 0,
@@ -755,18 +814,11 @@ class HttpBackend implements Backend {
 
   /// Submit заказа с отчётом.
   Future<Order> submitWithReport(
-      {required int orderId,
-      required List<int> reportIds,
-      required int finalAmount,
-      String comment = ''}) async {
+      {required int orderId, required List<int> reportIds}) async {
     return _run(
       () => _dio.post<dynamic>(
         '/api/v1/orders/$orderId/submit',
-        data: {
-          'comment': comment,
-          'report_ids': reportIds,
-          'final_amount': finalAmount
-        },
+        data: {'report_ids': reportIds},
         options: _idem(),
       ),
       (data) {

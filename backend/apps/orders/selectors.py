@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.db.models import Count, Prefetch, Q, QuerySet
 
-from apps.accounts.enums import Role
+from apps.accounts.enums import MasterGroup, Role
 from apps.accounts.models import User
 from apps.core.errors import Forbidden, NotFound, ValidationFailed
 
@@ -17,7 +17,9 @@ def visible_orders(user: User) -> QuerySet[Order]:
     if user.is_admin:
         pass
     else:
-        qs = qs.filter(Q(status=OrderStatus.NEW) | Q(assignee_id=user.id))
+        qs = qs.filter(
+            Q(status=OrderStatus.NEW, work_group=user.work_group) | Q(assignee_id=user.id)
+        )
     return qs.select_related("district", "contact", "assignee", "created_by").prefetch_related(
         Prefetch(
             "requests",
@@ -95,20 +97,35 @@ def active_order_ids(user: User) -> list[int]:
     return rows
 
 
-def employees_for_assign(admin: User, *, query: str = "") -> list[dict]:
+def employees_for_assign(
+    admin: User, *, query: str = "", work_group: str | None = None
+) -> list[dict]:
     """Активные сотрудники организации, свободные — первыми."""
     users = User.objects.filter(
         organization_id=admin.organization_id,
         role=Role.EMPLOYEE,
         is_active=True,
     )
+    if work_group:
+        if work_group not in {value for value, _ in MasterGroup.choices}:
+            raise ValidationFailed(
+                {"work_group": [{"code": "invalid", "message": "Неизвестная группа"}]}
+            )
+        users = users.filter(work_group=work_group)
     if query:
         users = users.filter(Q(full_name__icontains=query) | Q(phone__icontains=query))
     result = []
     for u in users:
         ids = active_order_ids(u)
         result.append(
-            {"id": u.id, "full_name": u.full_name, "phone": u.phone, "active_order_ids": ids}
+            {
+                "id": u.id,
+                "full_name": u.full_name,
+                "phone": u.phone,
+                "work_group": u.work_group,
+                "work_group_label": u.get_work_group_display(),
+                "active_order_ids": ids,
+            }
         )
     result.sort(key=lambda x: (0 if not x["active_order_ids"] else 1, x["full_name"]))
     return result

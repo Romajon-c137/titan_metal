@@ -39,6 +39,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
   final _advance = TextEditingController();
   final _employee = TextEditingController();
   int? _districtId;
+  MasterGroup? _workGroup;
   Contact? _selectedContact;
   bool _busy = false;
   final List<XFile> _photos = [];
@@ -59,6 +60,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
       _description.text = order.description ?? '';
       _address.text = order.address ?? '';
       _districtId = order.district.id;
+      _workGroup = order.workGroup;
       _total.text = (order.totalAmount ?? 0).toString();
       _advance.text = (order.advanceAmount ?? 0).toString();
       _employee.text = (order.employeeAmount ?? 0).toString();
@@ -188,6 +190,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     if (_busy || _formKey.currentState == null) return;
     if (!_formKey.currentState!.validate() ||
         _districtId == null ||
+        _workGroup == null ||
         _selectedContact == null) {
       setState(() => _error = 'Заполните обязательные поля');
       return;
@@ -205,6 +208,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
               .read(backendProvider)
               .editOrder(id: original.id, version: original.version, fields: {
             'title': _title.text.trim(),
+            'work_group': _workGroup!.wire,
             'description': _description.text.trim(),
             'district_id': _districtId,
             'address': _address.text.trim(),
@@ -219,6 +223,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
         } else {
           created = await ref.read(backendProvider).createOrder(
                 title: _title.text,
+                workGroup: _workGroup!,
                 description: _description.text,
                 districtId: _districtId!,
                 address: _address.text,
@@ -523,6 +528,32 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                           required: true),
                                       _section('Что нужно сделать',
                                           Icons.assignment_outlined, [
+                                        DropdownButtonFormField<MasterGroup>(
+                                            key: const ValueKey(
+                                                'order-work-group-field'),
+                                            value: _workGroup,
+                                            isExpanded: true,
+                                            items: MasterGroup.values
+                                                .map((group) => DropdownMenuItem(
+                                                    value: group,
+                                                    child: Text(group.label)))
+                                                .toList(),
+                                            onChanged: _busy ||
+                                                    _createdOrderId != null ||
+                                                    (widget.order != null &&
+                                                        widget.order!.status !=
+                                                            OrderStatus
+                                                                .newOrder)
+                                                ? null
+                                                : (value) => setState(
+                                                    () => _workGroup = value),
+                                            validator: (value) => value == null
+                                                ? 'Выберите группу мастеров'
+                                                : null,
+                                            decoration: InputDecoration(
+                                                label: _requiredLabel(
+                                                    'Группа мастеров'))),
+                                        const SizedBox(height: 16),
                                         TextFormField(
                                             enabled: !_busy &&
                                                 _createdOrderId == null,

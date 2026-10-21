@@ -45,7 +45,7 @@ class PhoneField extends StatelessWidget {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.phone_outlined),
                   SizedBox(width: 10),
-                  Text('+996', style: TextStyle(fontWeight: FontWeight.w600)),
+                  Text('+996', style: TextStyle(fontWeight: FontWeight.w700)),
                 ]),
               )
             : const Icon(Icons.phone_outlined),

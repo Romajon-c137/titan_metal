@@ -5,12 +5,21 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
 from apps.accounts.models import User
+from apps.orders.models import Order
 
 from .models import Message
 from .policy import visible_conversations
 
 
 def conversation_list(user: User) -> QuerySet:
+    latest_order = Order.objects.filter(
+        organization_id=OuterRef("organization_id"), contact_id=OuterRef("contact_id")
+    )
+    if not user.is_admin:
+        latest_order = latest_order.filter(
+            Q(assignee_id=user.id) | Q(status="new", work_group=user.work_group)
+        )
+    latest_order = latest_order.order_by("-created_at", "-id").values("status")[:1]
     peer = (
         Message.objects.filter(
             conversation_id=OuterRef("pk"), direction="in", payload__peer_name__isnull=False
@@ -22,7 +31,7 @@ def conversation_list(user: User) -> QuerySet:
     return (
         visible_conversations(user)
         .select_related("contact", "instance")
-        .annotate(verified_peer_name=Subquery(peer))
+        .annotate(verified_peer_name=Subquery(peer), latest_order_status=Subquery(latest_order))
         .order_by("-last_message_at", "-id")
     )
 

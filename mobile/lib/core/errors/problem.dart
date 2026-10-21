@@ -21,7 +21,8 @@ class Problem implements Exception {
           field,
           (value as List<dynamic>)
               .cast<Map<String, dynamic>>()
-              .map((e) => FieldError(code: e['code'] as String, message: e['message'] as String))
+              .map((e) => FieldError(
+                  code: e['code'] as String, message: e['message'] as String))
               .toList(),
         ),
       ),
@@ -29,7 +30,11 @@ class Problem implements Exception {
     );
   }
 
-  factory Problem.local({required String code, required String title, int status = 0, String? detail}) =>
+  factory Problem.local(
+          {required String code,
+          required String title,
+          int status = 0,
+          String? detail}) =>
       Problem(code: code, status: status, title: title, detail: detail);
 
   final String code;
@@ -56,5 +61,9 @@ class FieldError {
 
 class NetworkProblem extends Problem {
   const NetworkProblem({String? message})
-      : super(code: 'network_error', status: 0, title: 'Нет соединения', detail: message);
+      : super(
+            code: 'network_error',
+            status: 0,
+            title: 'Нет соединения',
+            detail: message);
 }

@@ -10,6 +10,7 @@ import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/status_badge.dart';
 
 class OrdersScreen extends ConsumerStatefulWidget {
@@ -29,6 +30,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
     OrderStatus.completed
   ];
   int? _districtFilter;
+  final _futures = <OrderStatus, Future<List<Order>>>{};
 
   @override
   void initState() {
@@ -48,12 +50,15 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionControllerProvider);
-    ref.watch(backendChangesProvider);
+    ref.listen(backendChangesProvider, (_, __) {
+      setState(_futures.clear);
+    });
     final backend = ref.watch(backendProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Заказы'),
+        toolbarHeight: 0,
+        automaticallyImplyLeading: false,
         bottom: TabBar(
           controller: _tabs,
           isScrollable: true,
@@ -76,13 +81,17 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
             if (onlyNewTab)
               _DistrictFilter(
                   selected: _districtFilter,
-                  onChanged: (value) =>
-                      setState(() => _districtFilter = value)),
+                  onChanged: (value) => setState(() {
+                        _districtFilter = value;
+                        _futures.remove(OrderStatus.newOrder);
+                      })),
             Expanded(
                 child: FutureBuilder<List<Order>>(
-              future: backend.listOrders(
-                  statuses: {status},
-                  districtId: onlyNewTab ? _districtFilter : null),
+              future: _futures.putIfAbsent(
+                  status,
+                  () => backend.listOrders(
+                      statuses: {status},
+                      districtId: onlyNewTab ? _districtFilter : null)),
               builder: (ctx, snap) {
                 if (snap.connectionState != ConnectionState.done)
                   return const AppLoader();
@@ -191,7 +200,15 @@ class OrderCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(order.title, style: text.titleMedium),
               const SizedBox(height: 10),
-              _DistrictChip(name: order.district.name),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _DistrictChip(name: order.district.name),
+                  MasterGroupBadge(group: order.workGroup),
+                ],
+              ),
               if (order.isFull && order.contact != null) ...[
                 const SizedBox(height: 8),
                 Row(
@@ -282,7 +299,7 @@ class _DistrictChip extends StatelessWidget {
             style: const TextStyle(
                 color: AppColors.primary,
                 fontSize: 12,
-                fontWeight: FontWeight.w700),
+                fontWeight: FontWeight.w800),
           ),
         ],
       ),

@@ -25,12 +25,19 @@ class RequestsScreen extends ConsumerStatefulWidget {
 class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   RequestStatus? _filter = RequestStatus.pending;
   Timer? _refresh;
+  Future<List<Object>>? _future;
+  bool _loading = false;
 
   @override
   void initState() {
     super.initState();
     _refresh = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (mounted) setState(() {});
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          ModalRoute.of(context)?.isCurrent != false &&
+          !_loading) {
+        setState(() => _future = null);
+      }
     });
   }
 
@@ -42,27 +49,35 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
 
   Future<List<Object>> _load(bool admin) async {
     final backend = ref.read(backendProvider);
-    final results = await Future.wait<Object>([
-      backend.listRequests(statuses: _filter == null ? null : {_filter!}),
-      if (admin && (_filter == null || _filter == RequestStatus.pending))
-        backend.listOrders(statuses: {OrderStatus.review}),
-    ]);
-    return [
-      if (results.length > 1) ...(results[1] as List<Order>),
-      ...(results[0] as List<OrderRequest>),
-    ];
+    _loading = true;
+    try {
+      final results = await Future.wait<Object>([
+        backend.listRequests(statuses: _filter == null ? null : {_filter!}),
+        if (admin && (_filter == null || _filter == RequestStatus.pending))
+          backend.listOrders(statuses: {OrderStatus.review}),
+      ]);
+      return [
+        if (results.length > 1) ...(results[1] as List<Order>),
+        ...(results[0] as List<OrderRequest>),
+      ];
+    } finally {
+      _loading = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionControllerProvider);
-    ref.watch(backendChangesProvider);
+    ref.listen(backendChangesProvider, (_, __) {
+      setState(() => _future = null);
+    });
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Запросы'),
+        toolbarHeight: 0,
+        automaticallyImplyLeading: false,
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(52),
+          preferredSize: const Size.fromHeight(64),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(
@@ -72,14 +87,20 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                 ChoiceChip(
                     label: const Text('Все'),
                     selected: _filter == null,
-                    onSelected: (_) => setState(() => _filter = null)),
+                    onSelected: (_) => setState(() {
+                          _filter = null;
+                          _future = null;
+                        })),
                 const SizedBox(width: 8),
                 ...RequestStatus.values.map((s) => Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
                         label: Text(s.label),
                         selected: _filter == s,
-                        onSelected: (_) => setState(() => _filter = s),
+                        onSelected: (_) => setState(() {
+                          _filter = s;
+                          _future = null;
+                        }),
                       ),
                     )),
               ],
@@ -88,7 +109,7 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
         ),
       ),
       body: FutureBuilder<List<Object>>(
-        future: _load(session.isAdmin),
+        future: _future ??= _load(session.isAdmin),
         builder: (_, snap) {
           if (!snap.hasData && snap.connectionState != ConnectionState.done)
             return const AppLoader();

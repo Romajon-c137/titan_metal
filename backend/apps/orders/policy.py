@@ -15,13 +15,13 @@ from .models import Order, OrderRequest
 
 # Разрешённые from-статусы для каждого действия.
 TRANSITIONS: dict[str, frozenset[str]] = {
-    OrderAction.EDIT: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS}),
+    OrderAction.EDIT: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS, OrderStatus.REVIEW}),
     OrderAction.TAKE: frozenset({OrderStatus.NEW}),
     OrderAction.ASSIGN: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS}),
     OrderAction.UNASSIGN: frozenset({OrderStatus.IN_PROGRESS}),
     OrderAction.SUBMIT: frozenset({OrderStatus.IN_PROGRESS}),
     OrderAction.APPROVE: frozenset({OrderStatus.REVIEW}),
-    OrderAction.RETURN: frozenset({OrderStatus.REVIEW}),
+    OrderAction.RETURN: frozenset({OrderStatus.REVIEW, OrderStatus.COMPLETED}),
     OrderAction.CANCEL: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS, OrderStatus.REVIEW}),
 }
 
@@ -43,7 +43,7 @@ def access_level(user: User, order: Order) -> Literal["limited", "full"] | None:
     if user.is_admin:
         return OrderAccess.FULL
     if order.status == OrderStatus.NEW:
-        return OrderAccess.LIMITED
+        return OrderAccess.LIMITED if order.work_group == user.work_group else None
     if order.assignee_id == user.id:
         return OrderAccess.FULL
     return None
@@ -110,6 +110,8 @@ def allowed_actions(
             actions.append(OrderAction.UNASSIGN)
         if order.status == OrderStatus.REVIEW:
             actions += [OrderAction.APPROVE, OrderAction.RETURN]
+        if order.status == OrderStatus.COMPLETED:
+            actions.append(OrderAction.RETURN)
         if order.status in TRANSITIONS[OrderAction.CANCEL]:
             actions.append(OrderAction.CANCEL)
         return actions

@@ -87,7 +87,13 @@ def create_request(
 
 
 @transaction.atomic
-def approve_request(*, actor: User, request_id: int, comment: str = "") -> OrderRequest:
+def approve_request(
+    *,
+    actor: User,
+    request_id: int,
+    comment: str = "",
+    cancel_action: str | None = None,
+) -> OrderRequest:
     if not actor.is_admin:
         raise Forbidden(code="forbidden_role", title="Только admin")
     req = _lock_request(actor, request_id)
@@ -97,9 +103,22 @@ def approve_request(*, actor: User, request_id: int, comment: str = "") -> Order
     order = services._lock_order(actor, req.order_id)
     try:
         if req.kind == RequestKind.CANCEL:
-            services._apply_cancel(
-                order, actor, reason=f"Отмена по запросу №{req.id}: {req.comment}", request=req
-            )
+            reason = f"Отмена по запросу №{req.id}: {req.comment}"
+            if cancel_action == "delete":
+                services._apply_cancel(order, actor, reason=reason, request=req)
+            elif cancel_action == "move_to_new":
+                services._apply_move_to_new(order, actor, reason=reason, request=req)
+            else:
+                raise ValidationFailed(
+                    {
+                        "cancel_action": [
+                            {
+                                "code": "required",
+                                "message": "Выберите: удалить заказ или вернуть в новые",
+                            }
+                        ]
+                    }
+                )
         elif req.kind == RequestKind.RELEASE:
             services._apply_unassign(
                 order, actor, reason=f"Снятие по запросу №{req.id}: {req.comment}", request=req
@@ -124,7 +143,11 @@ def approve_request(*, actor: User, request_id: int, comment: str = "") -> Order
     req.status = RequestStatus.APPROVED
     req.resolved_by = actor
     req.resolved_at = timezone.now()
-    req.resolution_comment = comment.strip()
+    decision = {
+        "delete": "Заказ удалён",
+        "move_to_new": "Заказ возвращён в «Новые»",
+    }.get(cancel_action, "")
+    req.resolution_comment = comment.strip() or decision
     req.save(
         update_fields=["status", "resolved_by", "resolved_at", "resolution_comment", "updated_at"]
     )

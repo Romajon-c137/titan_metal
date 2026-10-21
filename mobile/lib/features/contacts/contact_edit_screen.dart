@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../app/router.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 
@@ -14,6 +16,7 @@ class _ContactEditScreenState extends ConsumerState<ContactEditScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController(), _note = TextEditingController();
   late Future<Contact> _future;
+  late Future<List<Order>> _orders;
   Contact? _loaded;
   bool _saving = false;
   String? _error;
@@ -25,6 +28,7 @@ class _ContactEditScreenState extends ConsumerState<ContactEditScreen> {
 
   void _load() {
     _future = ref.read(backendProvider).getContact(widget.contactId);
+    _orders = ref.read(backendProvider).listOrders(contactId: widget.contactId);
   }
 
   @override
@@ -117,6 +121,59 @@ class _ContactEditScreenState extends ConsumerState<ContactEditScreen> {
                                 child: Text(_saving
                                     ? 'Сохранение…'
                                     : 'Сохранить контакт')),
+                            const SizedBox(height: 24),
+                            Text('Заказы клиента',
+                                style: Theme.of(context).textTheme.titleMedium),
+                            FutureBuilder<List<Order>>(
+                              future: _orders,
+                              builder: (context, snapshot) {
+                                if (snapshot.hasError) {
+                                  return TextButton(
+                                      onPressed: () => setState(() {
+                                            _orders = ref
+                                                .read(backendProvider)
+                                                .listOrders(
+                                                    contactId:
+                                                        widget.contactId);
+                                          }),
+                                      child: const Text(
+                                          'Не удалось загрузить заказы. Повторить'));
+                                }
+                                if (!snapshot.hasData)
+                                  return const Padding(
+                                      padding: EdgeInsets.all(16),
+                                      child: Center(
+                                          child: CircularProgressIndicator()));
+                                final orders = snapshot.data!;
+                                if (orders.isEmpty)
+                                  return const Padding(
+                                      padding:
+                                          EdgeInsets.symmetric(vertical: 16),
+                                      child: Text(
+                                          'У этого клиента пока нет заказов'));
+                                return Column(children: [
+                                  for (final order in orders)
+                                    ListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        leading: const Icon(
+                                            Icons.format_list_bulleted_rounded),
+                                        title: Text(
+                                            '№${order.number} · ${order.title}'),
+                                        subtitle: Text(order.status.label),
+                                        trailing:
+                                            const Icon(Icons.chevron_right),
+                                        onTap: () async {
+                                          await context.push(
+                                              AppRoutes.orderDetails(order.id));
+                                          if (!mounted) return;
+                                          setState(() => _orders = ref
+                                              .read(backendProvider)
+                                              .listOrders(
+                                                  contactId: widget.contactId));
+                                        }),
+                                ]);
+                              },
+                            ),
                           ])));
             }),
       );

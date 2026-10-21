@@ -4,6 +4,28 @@
 
 enum Role { admin, employee }
 
+enum MasterGroup { primary, street, workshop }
+
+extension MasterGroupX on MasterGroup {
+  String get wire => switch (this) {
+        MasterGroup.primary => 'primary',
+        MasterGroup.street => 'street',
+        MasterGroup.workshop => 'workshop',
+      };
+
+  String get label => switch (this) {
+        MasterGroup.primary => 'Основные мастера',
+        MasterGroup.street => 'Уличный мастер',
+        MasterGroup.workshop => 'Мастера Цеха',
+      };
+
+  static MasterGroup parse(String? value) => switch (value) {
+        'street' => MasterGroup.street,
+        'workshop' => MasterGroup.workshop,
+        _ => MasterGroup.primary,
+      };
+}
+
 enum OrderStatus { newOrder, inProgress, review, completed, cancelled }
 
 extension OrderStatusX on OrderStatus {
@@ -161,6 +183,7 @@ class Me {
     required this.fullName,
     required this.phone,
     required this.role,
+    this.workGroup = MasterGroup.primary,
     required this.organization,
     required this.activeOrderIds,
   });
@@ -168,6 +191,7 @@ class Me {
   final String fullName;
   final String phone;
   final Role role;
+  final MasterGroup workGroup;
   final Organization organization;
   final List<int> activeOrderIds;
 
@@ -176,6 +200,7 @@ class Me {
         fullName: j['full_name'] as String,
         phone: j['phone'] as String,
         role: (j['role'] as String) == 'admin' ? Role.admin : Role.employee,
+        workGroup: MasterGroupX.parse(j['work_group'] as String?),
         organization:
             Organization.fromJson(j['organization'] as Map<String, dynamic>),
         activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
@@ -189,10 +214,12 @@ class Employee {
       {required this.id,
       required this.fullName,
       required this.phone,
+      this.workGroup = MasterGroup.primary,
       required this.activeOrderIds});
   final int id;
   final String fullName;
   final String phone;
+  final MasterGroup workGroup;
   final List<int> activeOrderIds;
   bool get isBusy => activeOrderIds.isNotEmpty;
 
@@ -200,6 +227,7 @@ class Employee {
         id: (j['id'] as num).toInt(),
         fullName: j['full_name'] as String,
         phone: j['phone'] as String,
+        workGroup: MasterGroupX.parse(j['work_group'] as String?),
         activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
             .map((e) => (e as num).toInt())
             .toList(),
@@ -289,6 +317,7 @@ class Order {
     required this.status,
     required this.access,
     required this.title,
+    this.workGroup = MasterGroup.primary,
     required this.district,
     required this.version,
     required this.createdAt,
@@ -318,6 +347,7 @@ class Order {
   final OrderStatus status;
   final OrderAccess access;
   final String title;
+  final MasterGroup workGroup;
   final District district;
   final int version;
   final DateTime createdAt;
@@ -360,6 +390,7 @@ class Order {
           ? OrderAccess.full
           : OrderAccess.limited,
       title: j['title'] as String,
+      workGroup: MasterGroupX.parse(j['work_group'] as String?),
       district: District.fromJson(j['district'] as Map<String, dynamic>),
       version: (j['version'] as num).toInt(),
       createdAt: DateTime.parse(j['created_at'] as String),
@@ -540,6 +571,7 @@ class Conversation {
     this.phone = '',
     this.isGroup = false,
     this.connectionState = '',
+    this.latestOrderStatus,
   });
   final int id;
   final String title;
@@ -550,6 +582,7 @@ class Conversation {
   final String phone;
   final bool isGroup;
   final String connectionState;
+  final OrderStatus? latestOrderStatus;
 }
 
 class ChatMessage {

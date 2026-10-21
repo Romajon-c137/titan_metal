@@ -13,7 +13,8 @@ class CreateRequestArgs {
 }
 
 class CreateRequestForm extends ConsumerStatefulWidget {
-  const CreateRequestForm({super.key, required this.args, required this.onCreated});
+  const CreateRequestForm(
+      {super.key, required this.args, required this.onCreated});
   final CreateRequestArgs args;
   final VoidCallback onCreated;
 
@@ -54,9 +55,12 @@ class _CreateRequestFormState extends ConsumerState<CreateRequestForm> {
       if (widget.args.kind == RequestKind.change) {
         changes = {};
         final o = widget.args.order;
-        if (_title.text.trim() != o.title) changes['title'] = _title.text.trim();
-        if (_description.text.trim() != (o.description ?? '')) changes['description'] = _description.text.trim();
-        if (_address.text.trim() != (o.address ?? '')) changes['address'] = _address.text.trim();
+        if (_title.text.trim() != o.title)
+          changes['title'] = _title.text.trim();
+        if (_description.text.trim() != (o.description ?? ''))
+          changes['description'] = _description.text.trim();
+        if (_address.text.trim() != (o.address ?? ''))
+          changes['address'] = _address.text.trim();
         if (changes.isEmpty) {
           setState(() => _error = 'Внесите хотя бы одно изменение');
           return;
@@ -86,14 +90,23 @@ class _CreateRequestFormState extends ConsumerState<CreateRequestForm> {
         children: [
           Text(kind.label, style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 4),
-          Text('Заказ #${widget.args.order.number} · ${widget.args.order.title}', style: Theme.of(context).textTheme.bodyMedium),
+          Text(
+              'Заказ #${widget.args.order.number} · ${widget.args.order.title}',
+              style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: AppSpacing.l),
           if (kind == RequestKind.change) ...[
-            TextField(controller: _title, decoration: const InputDecoration(labelText: 'Название')),
+            TextField(
+                controller: _title,
+                decoration: const InputDecoration(labelText: 'Название')),
             const SizedBox(height: AppSpacing.m),
-            TextField(controller: _description, decoration: const InputDecoration(labelText: 'Описание'), maxLines: 3),
+            TextField(
+                controller: _description,
+                decoration: const InputDecoration(labelText: 'Описание'),
+                maxLines: 3),
             const SizedBox(height: AppSpacing.m),
-            TextField(controller: _address, decoration: const InputDecoration(labelText: 'Адрес')),
+            TextField(
+                controller: _address,
+                decoration: const InputDecoration(labelText: 'Адрес')),
             const SizedBox(height: AppSpacing.m),
           ],
           TextField(
@@ -109,7 +122,11 @@ class _CreateRequestFormState extends ConsumerState<CreateRequestForm> {
           FilledButton(
             onPressed: _busy ? null : _submit,
             child: _busy
-                ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                ? const SizedBox(
+                    height: 20,
+                    width: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
                 : const Text('Отправить'),
           ),
         ],

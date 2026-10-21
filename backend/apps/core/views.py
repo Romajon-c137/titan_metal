@@ -16,6 +16,27 @@ from django.views.static import serve
 def media_without_chats(request, path: str, document_root: str):
     if posixpath.normpath(path).lstrip("/").startswith("chats/"):
         raise PermissionDenied()
+    if posixpath.normpath(path).lstrip("/").startswith("orders/"):
+        from django.core import signing
+        from apps.accounts.models import User
+        from apps.orders.models_attachments import OrderAttachment
+        from apps.orders.policy import access_level
+        try:
+            ticket = signing.loads(request.GET.get("token", ""), salt="order-media", max_age=3600)
+            user = User.objects.get(pk=ticket["user_id"], is_active=True)
+            att = OrderAttachment.objects.select_related("order").get(pk=ticket["attachment_id"])
+            allowed_paths = {att.file.name, att.thumbnail.removeprefix("/media/")}
+            if (user.token_version != ticket["token_version"]
+                    or user.organization_id != att.organization_id
+                    or access_level(user, att.order) != "full"
+                    or path not in allowed_paths):
+                raise PermissionDenied()
+        except (signing.BadSignature, KeyError, TypeError, User.DoesNotExist,
+                OrderAttachment.DoesNotExist) as exc:
+            raise PermissionDenied() from exc
+        response = serve(request, path, document_root=document_root)
+        response["Cache-Control"] = "no-store, private"
+        return response
     return serve(request, path, document_root=document_root)
 
 

@@ -6,6 +6,7 @@ import '../../core/models/models.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/status_badge.dart';
 
 class AssignSheet extends ConsumerWidget {
@@ -22,9 +23,11 @@ class AssignSheet extends ConsumerWidget {
       builder: (_, scroll) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
         child: FutureBuilder<List<Employee>>(
-          future: ref.watch(backendProvider).employees(),
+          future:
+              ref.watch(backendProvider).employees(workGroup: order.workGroup),
           builder: (_, snap) {
-            if (snap.connectionState != ConnectionState.done) return const AppLoader();
+            if (snap.connectionState != ConnectionState.done)
+              return const AppLoader();
             final list = snap.data ?? const [];
             if (list.isEmpty) return const EmptyState(title: 'Нет сотрудников');
             return ListView.separated(
@@ -35,16 +38,27 @@ class AssignSheet extends ConsumerWidget {
                 if (i == 0) {
                   return Padding(
                     padding: const EdgeInsets.only(top: 8, bottom: 12),
-                    child: Text('Назначить исполнителя', style: Theme.of(context).textTheme.titleMedium),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Назначить исполнителя',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 4),
+                        MasterGroupBadge(group: order.workGroup, dense: true),
+                      ],
+                    ),
                   );
                 }
                 final e = list[i - 1];
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
-                    backgroundColor: e.isBusy ? AppColors.warningSoft : AppColors.successSoft,
+                    backgroundColor: e.isBusy
+                        ? AppColors.warningSoft
+                        : AppColors.successSoft,
                     child: Icon(e.isBusy ? Icons.hourglass_bottom : Icons.check,
-                        color: e.isBusy ? AppColors.warning : AppColors.success, size: 20),
+                        color: e.isBusy ? AppColors.warning : AppColors.success,
+                        size: 20),
                   ),
                   title: Text(e.fullName),
                   subtitle: Text(e.phone),
@@ -56,7 +70,10 @@ class AssignSheet extends ConsumerWidget {
                           tone: BadgeTone.warning,
                           dense: true,
                         )
-                      : const StatusBadge(label: 'Свободен', tone: BadgeTone.success, dense: true),
+                      : const StatusBadge(
+                          label: 'Свободен',
+                          tone: BadgeTone.success,
+                          dense: true),
                   onTap: () => Navigator.of(context).pop(e.id),
                 );
               },

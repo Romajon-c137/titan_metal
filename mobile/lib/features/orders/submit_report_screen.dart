@@ -9,7 +9,6 @@ import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
-import '../../design_system/widgets/money_field.dart';
 import '../../design_system/widgets/photo_viewer.dart';
 
 /// Экран отправки заказа на проверку. Требует хотя бы одно фото отчёта.
@@ -22,16 +21,6 @@ class SubmitReportScreen extends ConsumerStatefulWidget {
 }
 
 class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
-  final _comment = TextEditingController();
-  final _finalAmount = TextEditingController();
-
-  @override
-  void dispose() {
-    _comment.dispose();
-    _finalAmount.dispose();
-    super.dispose();
-  }
-
   final _picker = ImagePicker();
   final List<OrderAttachment> _uploaded = [];
   bool _busy = false;
@@ -50,17 +39,10 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
       return;
     }
     try {
-      final results = await Future.wait<Object>([
-        backend.orderAttachments(widget.orderId, kind: 'report'),
-        backend.getOrder(widget.orderId),
-      ]);
+      final results =
+          await backend.orderAttachments(widget.orderId, kind: 'report');
       if (!mounted) return;
-      final order = results[1] as Order;
-      setState(() {
-        _uploaded.addAll(results[0] as List<OrderAttachment>);
-        if (order.finalAmount != null)
-          _finalAmount.text = '${order.finalAmount}';
-      });
+      setState(() => _uploaded.addAll(results));
     } catch (e) {
       if (mounted)
         setState(() => _error =
@@ -97,11 +79,6 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
       setState(() => _error = 'Прикрепите хотя бы одно фото отчёта');
       return;
     }
-    final amount = parseMoney(_finalAmount.text);
-    if (amount == null || amount > 2147483647) {
-      setState(() => _error = 'Укажите окончательную сумму в сомах');
-      return;
-    }
     final backend = ref.read(backendProvider);
     if (backend is! HttpBackend) return;
     setState(() {
@@ -111,9 +88,7 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
     try {
       await backend.submitWithReport(
         orderId: widget.orderId,
-        finalAmount: amount,
         reportIds: _uploaded.map((a) => a.id).toList(),
-        comment: _comment.text.trim(),
       );
       if (mounted) Navigator.of(context).pop(true);
     } on Problem catch (e) {
@@ -156,7 +131,7 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
               Text('Фото-отчёт', style: text.titleMedium),
               const SizedBox(height: 4),
               Text(
-                  'Для завершения работы необходимо прикрепить фото. Оно попадёт администратору.',
+                  'Прикрепите фото выполненной работы. Окончательную сумму укажет администратор при одобрении.',
                   style: text.bodySmall),
               const SizedBox(height: AppSpacing.m),
               if (_loading) const AppLoader() else _PhotoGrid(items: _uploaded),
@@ -165,18 +140,6 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
                 onPressed: _busy || _loading ? null : _pickSource,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
                 label: const Text('Добавить фото'),
-              ),
-              const SizedBox(height: AppSpacing.l),
-              MoneyField(
-                  controller: _finalAmount, label: 'Окончательная сумма'),
-              const SizedBox(height: AppSpacing.l),
-              Text('Комментарий (не обязательно)', style: text.labelLarge),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _comment,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                    hintText: 'Что было сделано, замечания и т.п.'),
               ),
               if (_error != null) ...[
                 const SizedBox(height: AppSpacing.m),

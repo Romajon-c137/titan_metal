@@ -89,9 +89,10 @@ def logout(*, refresh_token: str) -> None:
 # ------------------------- OTP -------------------------------------
 
 
+@transaction.atomic
 def request_otp(*, phone: str, purpose: str, device: dict[str, Any]) -> dict[str, Any]:
     e164 = normalize_phone(phone)
-    user = User.objects.filter(phone=e164).first()
+    user = User.objects.select_for_update().filter(phone=e164).first()
 
     # Не раскрываем существование номера: неизвестный или неподходящая цель — фейк challenge.
     if user is None or not _purpose_applicable(user, purpose):
@@ -99,6 +100,7 @@ def request_otp(*, phone: str, purpose: str, device: dict[str, Any]) -> dict[str
 
     _enforce_otp_rate_limits(phone=e164)
 
+    _upsert_device(user, device)
     code = generate_code()
     ch = OtpChallenge.objects.create(
         user=user,
@@ -120,24 +122,32 @@ def request_otp(*, phone: str, purpose: str, device: dict[str, Any]) -> dict[str
     }
 
 
-@transaction.atomic
 def verify_otp(*, challenge_id: str, code: str) -> dict[str, Any]:
-    ch = (
-        OtpChallenge.objects.select_for_update(skip_locked=True)
-        .filter(pk=challenge_id, consumed_at__isnull=True)
-        .first()
-    )
-    if ch is None or ch.expires_at < timezone.now():
-        raise Gone(code="otp_expired", title="Код просрочен")
-    if not verify_code(str(ch.id), code, ch.code_hash):
-        ch.attempts += 1
-        if ch.attempts >= 5:
-            ch.consumed_at = timezone.now()
+    failure = None
+    with transaction.atomic():
+        ch = (
+            OtpChallenge.objects.select_for_update()
+            .filter(pk=challenge_id, consumed_at__isnull=True)
+            .first()
+        )
+        if ch is None or ch.expires_at < timezone.now():
+            raise Gone(code="otp_expired", title="Код просрочен")
+        if not verify_code(str(ch.id), code, ch.code_hash):
+            ch.attempts += 1
+            if ch.attempts >= 5:
+                ch.consumed_at = timezone.now()
+                failure = Gone(code="otp_expired", title="Слишком много попыток")
+            else:
+                failure = ValidationFailed(
+                    {"code": [{"code": "invalid_code", "message": "Неверный код"}]}
+                )
             ch.save(update_fields=["attempts", "consumed_at"])
-            raise Gone(code="otp_expired", title="Слишком много попыток")
-        ch.save(update_fields=["attempts"])
-        raise ValidationFailed({"code": [{"code": "invalid_code", "message": "Неверный код"}]})
+        else:
+            return _complete_otp(ch)
+    raise failure
 
+
+def _complete_otp(ch: OtpChallenge) -> dict[str, Any]:
     ch.consumed_at = timezone.now()
     ch.save(update_fields=["consumed_at"])
     user = User.objects.get(pk=ch.user_id)
@@ -153,7 +163,7 @@ def verify_otp(*, challenge_id: str, code: str) -> dict[str, Any]:
     token = secrets.token_urlsafe(32)
     cache.set(
         _pst_key(token),
-        {"user_id": user.id, "device_id": str(ch.device_id)},
+        {"user_id": user.id, "device_id": str(ch.device_id), "token_version": user.token_version},
         int(PWD_SETUP_TTL.total_seconds()),
     )
     return {"tokens": None, "password_setup_token": token}
@@ -163,7 +173,6 @@ def set_password_from_token(*, token: str, password: str) -> dict[str, Any]:
     info = cache.get(_pst_key(token))
     if info is None:
         raise Gone(code="otp_expired", title="Токен просрочен")
-    cache.delete(_pst_key(token))
     user = User.objects.get(pk=info["user_id"])
     try:
         validate_password(password, user=user)
@@ -176,21 +185,36 @@ def set_password_from_token(*, token: str, password: str) -> dict[str, Any]:
                 ]
             }
         ) from exc
-    user.set_password(password)
-    user.bump_token_version()
-    _mark_phone_verified(user)
-
-    Device.objects.filter(user=user).update(verified_at=None)
-    device_row = Device.objects.get(user=user, device_id=info["device_id"])
-    device_row.verified_at = timezone.now()
-    device_row.save(update_fields=["verified_at"])
-    return {"tokens": issue_tokens(user, info["device_id"])}
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=user.pk)
+        # Recheck after locking: only one concurrent request may consume the token.
+        if (cache.get(_pst_key(token)) != info
+                or user.token_version != info.get("token_version", user.token_version)):
+            raise Gone(code="otp_expired", title="Токен просрочен")
+        if not user.is_active:
+            raise Unauthenticated(code="invalid_credentials", title="Аккаунт отключён")
+        user.set_password(password)
+        user.token_version += 1
+        user.save(update_fields=["password", "token_version"])
+        _mark_phone_verified(user)
+        Device.objects.filter(user=user).update(verified_at=None)
+        device_row, _ = Device.objects.get_or_create(
+            user=user, device_id=info["device_id"], defaults={"platform": "android"}
+        )
+        device_row.verified_at = timezone.now()
+        device_row.revoked_at = None
+        device_row.save(update_fields=["verified_at", "revoked_at"])
+        tokens = issue_tokens(user, info["device_id"])
+        transaction.on_commit(lambda: cache.delete(_pst_key(token)))
+    return {"tokens": tokens}
 
 
 # ------------------------- helpers ---------------------------------
 
 
 def _purpose_applicable(user: User, purpose: str) -> bool:
+    if not user.is_active:
+        return False
     if purpose == OtpPurpose.ACTIVATE:
         return not user.has_usable_password()
     if purpose == OtpPurpose.RESET_PASSWORD:
@@ -214,16 +238,14 @@ def _fake_challenge() -> dict[str, Any]:
 
 def _enforce_otp_rate_limits(*, phone: str) -> None:
     """1 в минуту и 5 в час на номер (05-auth §5.2)."""
-    minute_key, hour_key = f"otp:min:{phone}", f"otp:hour:{phone}"
-    if cache.get(minute_key):
+    now = timezone.now()
+    recent = OtpChallenge.objects.filter(phone=phone, created_at__gt=now - timedelta(hours=1))
+    if recent.filter(created_at__gt=now - timedelta(seconds=60)).exists():
         raise Conflict(code="rate_limited", title="Слишком часто", meta={"retry_after": 60})
-    hour = cache.get(hour_key) or 0
-    if hour >= 5:
+    if recent.count() >= 5:
         raise Conflict(
             code="rate_limited", title="Слишком много запросов", meta={"retry_after": 3600}
         )
-    cache.set(minute_key, 1, 60)
-    cache.set(hour_key, hour + 1, 3600)
 
 
 def _upsert_device(user: User, device: dict[str, Any]) -> Device:
@@ -235,8 +257,7 @@ def _upsert_device(user: User, device: dict[str, Any]) -> Device:
     row.platform = device["platform"]
     row.app_version = device.get("app_version", "")
     row.last_seen_at = timezone.now()
-    row.revoked_at = None
-    row.save(update_fields=["platform", "app_version", "last_seen_at", "revoked_at"])
+    row.save(update_fields=["platform", "app_version", "last_seen_at"])
     return row
 
 

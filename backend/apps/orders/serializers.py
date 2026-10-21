@@ -6,9 +6,8 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.accounts.enums import MasterGroup
 from apps.accounts.models import User
-from apps.districts.serializers import DistrictSerializer
-
 from apps.contacts.privacy import client_name
 
 from . import policy, selectors
@@ -35,7 +34,13 @@ def _contact_brief(contact, user) -> dict[str, Any] | None:
     phone = next((p.e164 for p in contact.phones.all() if p.is_primary), None)
     if phone is None and contact.phones.all():
         phone = contact.phones.all()[0].e164
-    return {"id": contact.id, "display_name": contact.display_name if user.is_admin else client_name(contact.display_name), "primary_phone": phone if user.is_admin else None}
+    return {
+        "id": contact.id,
+        "display_name": contact.display_name
+        if user.is_admin
+        else client_name(contact.display_name),
+        "primary_phone": phone if user.is_admin else None,
+    }
 
 
 # ---- Order -------------------------------------------------------
@@ -67,6 +72,8 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
         "status": order.status,
         "access": level,
         "title": order.title,
+        "work_group": order.work_group,
+        "work_group_label": order.get_work_group_display(),
         "district": {"id": order.district_id, "name": order.district.name},
         "version": order.version,
         "created_at": order.created_at.isoformat(),
@@ -99,8 +106,15 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
     conversation_id = order.conversation_id
     if conversation_id is None and order.contact_id:
         from apps.conversations.models import Conversation
-        conversation_id = (Conversation.objects.filter(organization_id=order.organization_id, contact_id=order.contact_id)
-                           .order_by("-last_message_at", "-id").values_list("id", flat=True).first())
+
+        conversation_id = (
+            Conversation.objects.filter(
+                organization_id=order.organization_id, contact_id=order.contact_id
+            )
+            .order_by("-last_message_at", "-id")
+            .values_list("id", flat=True)
+            .first()
+        )
     hide_money = not user.is_admin  # ADR-0018
     return {
         **base,
@@ -137,6 +151,7 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
 
 class OrderCreateSerializer(serializers.Serializer):
     title = serializers.CharField(min_length=3, max_length=120)
+    work_group = serializers.ChoiceField(choices=MasterGroup.choices)
     description = serializers.CharField(
         max_length=2000, allow_blank=True, required=False, default=""
     )
@@ -154,11 +169,10 @@ class OrderCreateSerializer(serializers.Serializer):
 class OrderEditSerializer(serializers.Serializer):
     version = serializers.IntegerField()
     title = serializers.CharField(min_length=3, max_length=120, required=False)
+    work_group = serializers.ChoiceField(choices=MasterGroup.choices, required=False)
     description = serializers.CharField(max_length=2000, required=False, allow_blank=True)
     district_id = serializers.IntegerField(required=False)
-    address = serializers.CharField(
-        min_length=3, max_length=300, allow_blank=True, required=False
-    )
+    address = serializers.CharField(min_length=3, max_length=300, allow_blank=True, required=False)
     contact_id = serializers.IntegerField(required=False)
     conversation_id = serializers.IntegerField(required=False, allow_null=True)
     total_amount = serializers.IntegerField(required=False, min_value=0)
@@ -174,9 +188,14 @@ class CommentBodySerializer(serializers.Serializer):
     comment = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
 
 
-class SubmitBodySerializer(CommentBodySerializer):
+class SubmitBodySerializer(serializers.Serializer):
+    report_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=True
+    )
+
+
+class ApproveBodySerializer(CommentBodySerializer):
     final_amount = serializers.IntegerField(min_value=0, max_value=2147483647)
-    report_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=True)
 
 
 class ReasonBodySerializer(serializers.Serializer):
@@ -222,6 +241,13 @@ class OrderRequestCreateSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=RequestKind.choices)
     comment = serializers.CharField(min_length=3, max_length=1000)
     changes = serializers.DictField(required=False, allow_null=True)
+
+
+class OrderRequestApproveSerializer(serializers.Serializer):
+    comment = serializers.CharField(max_length=500, allow_blank=True, required=False, default="")
+    cancel_action = serializers.ChoiceField(
+        choices=("delete", "move_to_new"), required=False, allow_null=True
+    )
 
 
 class OrderTransitionSerializer(serializers.ModelSerializer):

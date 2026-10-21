@@ -48,6 +48,7 @@ class _WorkflowBackend extends FakeBackend {
   @override
   Future<Order> createOrder(
       {required String title,
+      required MasterGroup workGroup,
       required String description,
       required int districtId,
       required String address,
@@ -59,6 +60,7 @@ class _WorkflowBackend extends FakeBackend {
     createdCount++;
     return super.createOrder(
         title: title,
+        workGroup: workGroup,
         description: description,
         districtId: districtId,
         address: address,
@@ -187,6 +189,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
           find.byType(TextFormField).first, 'Новый реальный заказ');
+      final group = find.byKey(const ValueKey('order-work-group-field'));
+      await tester.ensureVisible(group);
+      await tester.tap(group);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Основные мастера').last);
+      await tester.pumpAndSettle();
       final district = find.byType(DropdownButtonFormField<int>);
       await tester.ensureVisible(district);
       await tester.tap(district);

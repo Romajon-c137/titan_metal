@@ -528,6 +528,10 @@ paths:
         - name: query
           in: query
           schema: { type: string, maxLength: 100 }
+        - name: work_group
+          in: query
+          description: Показывать мастеров только выбранной группы.
+          schema: { $ref: '#/components/schemas/MasterGroup' }
       responses:
         '200':
           description: OK
@@ -655,6 +659,10 @@ paths:
         - name: district_id
           in: query
           schema: { type: integer }
+        - name: contact_id
+          in: query
+          description: Заказы контакта во всех статусах с сохранением прав видимости.
+          schema: { type: integer, minimum: 1 }
         - name: assignee
           in: query
           description: '`me` или id сотрудника (id — только admin).'
@@ -904,6 +912,8 @@ paths:
       operationId: approveOrderRequest
       description: |
         Только admin. Применяет действие запроса в той же транзакции.
+        Для запроса отмены cancel_action обязателен: delete переводит заказ
+        в отменённые, move_to_new снимает исполнителя и возвращает заказ в новые.
         409 request_not_pending | request_not_applicable (запрос остаётся pending).
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -912,7 +922,7 @@ paths:
         required: false
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CommentBody' }
+            schema: { $ref: '#/components/schemas/OrderRequestApproveBody' }
       responses:
         '200':
           description: Одобрен
@@ -970,7 +980,7 @@ paths:
     post:
       tags: [orders]
       operationId: submitOrder
-      description: Только исполнитель. in_progress → review.
+      description: Только исполнитель. Прикрепляет фотоотчёт, in_progress → review.
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -993,15 +1003,15 @@ paths:
     post:
       tags: [orders]
       operationId: approveOrder
-      description: Только admin. review → completed.
+      description: Только admin. Указывает окончательную сумму, review → completed.
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CommentBody' }
+            schema: { $ref: '#/components/schemas/ApproveBody' }
       responses:
         '200':
           description: Одобрен
@@ -1018,6 +1028,8 @@ paths:
       operationId: returnOrder
       description: |
         Только admin. review → in_progress (тому же исполнителю) или review → new (to_pool=true).
+        completed → review независимо от to_pool; исполнитель и отчёты сохраняются,
+        completed_at и final_amount сбрасываются до повторного одобрения. На review разрешено редактирование.
         409 assignee_busy — исполнитель уже взял другой заказ; предложить to_pool=true.
       parameters:
         - $ref: '#/components/parameters/Id'
@@ -1157,6 +1169,10 @@ components:
         id: { type: integer }
         title: { type: string }
         connection_state: { type: string }
+        latest_order_status:
+          type: [string, 'null']
+          enum: [new, in_progress, review, completed, cancelled, null]
+          description: Статус последнего созданного доступного заказа контакта (created_at desc, id desc); null без заказов.
         last_message_preview: { type: string }
         last_message_at: { type: [string, 'null'], format: date-time }
         unread_count: { type: integer }
@@ -1229,6 +1245,11 @@ components:
     Role:
       type: string
       enum: [admin, employee]
+
+    MasterGroup:
+      type: string
+      description: Группа мастеров, определяющая видимость новых заказов.
+      enum: [primary, street, workshop]
 
     Platform:
       type: string
@@ -1312,11 +1333,13 @@ components:
 
     Employee:
       type: object
-      required: [id, full_name, phone, active_order_ids]
+      required: [id, full_name, phone, work_group, work_group_label, active_order_ids]
       properties:
         id: { type: integer, format: int64 }
         full_name: { type: string }
         phone: { type: string }
+        work_group: { $ref: '#/components/schemas/MasterGroup' }
+        work_group_label: { type: string }
         active_order_ids:
           type: array
           description: Заказы в работе, основной первым. Пусто — свободен.
@@ -1331,12 +1354,13 @@ components:
 
     Me:
       type: object
-      required: [id, full_name, phone, role, organization, active_order_ids]
+      required: [id, full_name, phone, role, work_group, organization, active_order_ids]
       properties:
         id: { type: integer, format: int64 }
         full_name: { type: string }
         phone: { type: string }
         role: { $ref: '#/components/schemas/Role' }
+        work_group: { $ref: '#/components/schemas/MasterGroup' }
         organization:
           type: object
           required: [id, name, timezone]
@@ -1435,6 +1459,8 @@ components:
         - status
         - access
         - title
+        - work_group
+        - work_group_label
         - district
         - version
         - created_at
@@ -1462,6 +1488,8 @@ components:
         status: { $ref: '#/components/schemas/OrderStatus' }
         access: { $ref: '#/components/schemas/OrderAccess' }
         title: { type: string }
+        work_group: { $ref: '#/components/schemas/MasterGroup' }
+        work_group_label: { type: string }
         district: { $ref: '#/components/schemas/District' }
         version: { type: integer }
         created_at: { type: string, format: date-time }
@@ -1510,7 +1538,7 @@ components:
         final_amount:
           type: [integer, 'null']
           minimum: 0
-          description: Actual final project price reported by the assignee; separate from initial quote.
+          description: '[full/admin] Окончательная сумма, указанная администратором при одобрении; отдельно от предварительной суммы.'
         total_amount:
           type: [integer, 'null']
           minimum: 0
@@ -1629,9 +1657,10 @@ components:
 
     OrderCreate:
       type: object
-      required: [title, district_id, address, contact_id]
+      required: [title, work_group, district_id, contact_id]
       properties:
         title: { type: string, minLength: 3, maxLength: 120 }
+        work_group: { $ref: '#/components/schemas/MasterGroup' }
         description: { type: string, maxLength: 2000, default: '' }
         district_id: { type: integer, format: int64 }
         address: { type: string, minLength: 3, maxLength: 300 }
@@ -1648,6 +1677,7 @@ components:
       properties:
         version: { type: integer }
         title: { type: string, minLength: 3, maxLength: 120 }
+        work_group: { $ref: '#/components/schemas/MasterGroup' }
         description: { type: string, maxLength: 2000 }
         district_id: { type: integer, format: int64 }
         address: { type: string, minLength: 3, maxLength: 300 }
@@ -1659,15 +1689,27 @@ components:
 
     SubmitBody:
       type: object
+      properties:
+        report_ids: { type: array, items: { type: integer, minimum: 1 } }
+    ApproveBody:
+      type: object
       required: [final_amount]
       properties:
         final_amount: { type: integer, minimum: 0, maximum: 2147483647 }
-        report_ids: { type: array, items: { type: integer, minimum: 1 } }
-        comment: { type: string, maxLength: 500 }
+        comment: { type: string, maxLength: 500, default: '' }
     CommentBody:
       type: object
       properties:
         comment: { type: string, maxLength: 500, default: '' }
+
+    OrderRequestApproveBody:
+      type: object
+      properties:
+        comment: { type: string, maxLength: 500, default: '' }
+        cancel_action:
+          type: string
+          enum: [delete, move_to_new]
+          description: Обязательно только для запроса kind=cancel.
 
     ReasonBody:
       type: object

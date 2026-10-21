@@ -9,6 +9,8 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.conversations.views import ChatMediaView
 from apps.core.views import healthz, media_without_chats, readyz
+from apps.orders.views import OrderCountsView
+from apps.orders.views_requests import OrderRequestCountsView
 from apps.calls.views import (
     CallDetailView,
     CallListView,
@@ -25,8 +27,10 @@ api_v1_patterns = [
     path("contacts", include("apps.contacts.urls_list")),
     path("contacts/", include("apps.contacts.urls_item")),
     path("employees", include("apps.orders.urls_employees")),
+    path("orders/counts", OrderCountsView.as_view(), name="order-counts"),
     path("orders", include("apps.orders.urls_list")),
     path("orders/", include("apps.orders.urls_item")),
+    path("order-requests/counts", OrderRequestCountsView.as_view(), name="request-counts"),
     path("order-requests", include("apps.orders.urls_requests_list")),
     path("order-requests/", include("apps.orders.urls_requests_item")),
     path("conversations", include("apps.conversations.urls_list")),

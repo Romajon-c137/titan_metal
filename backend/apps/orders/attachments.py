@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import transaction
+from django.core import signing
+from urllib.parse import urlencode
 from rest_framework import serializers
 from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
@@ -39,15 +41,24 @@ class AttachmentSerializer(serializers.ModelSerializer):
             "created_by_name",
         )
 
-    def get_url(self, obj: OrderAttachment) -> str:
+    def _url(self, obj: OrderAttachment, path: str) -> str:
+        request = self.context.get("request")
+        if request is None:
+            return ""
+        token = signing.dumps(
+            {"attachment_id": obj.pk, "user_id": request.user.pk,
+             "token_version": request.user.token_version}, salt="order-media",
+        )
         base = getattr(settings, "PUBLIC_BASE_URL", "").rstrip("/")
-        return f"{base}{obj.file.url}"
+        return f"{base}{path}?{urlencode({'token': token})}"
+
+    def get_url(self, obj: OrderAttachment) -> str:
+        return self._url(obj, obj.file.url)
 
     def get_thumbnail_url(self, obj: OrderAttachment) -> str | None:
         if not obj.thumbnail:
             return None
-        base = getattr(settings, "PUBLIC_BASE_URL", "").rstrip("/")
-        return f"{base}{obj.thumbnail}"
+        return self._url(obj, obj.thumbnail)
 
     def get_created_by_name(self, obj: OrderAttachment) -> str:
         return obj.created_by.full_name if obj.created_by_id else ""
@@ -64,10 +75,13 @@ class OrderAttachmentsView(APIView):
         kind = request.query_params.get("kind")
         if kind:
             qs = qs.filter(kind=kind)
-        return Response({"results": AttachmentSerializer(qs, many=True).data})
+        return Response({"results": AttachmentSerializer(qs, many=True, context={"request": request}).data})
 
+    @transaction.atomic
     def post(self, request: Request, pk: int) -> Response:
-        order = get_visible_order(request.user, pk)
+        from .services import _lock_order
+
+        order = _lock_order(request.user, pk)
         # policy: и админ, и исполнитель могут прикреплять
         if not request.user.is_admin and (
             order.assignee_id != request.user.id or order.status != OrderStatus.IN_PROGRESS
@@ -97,17 +111,25 @@ class OrderAttachmentsView(APIView):
                 file_name=file.name[:255],
                 created_by=request.user,
             )
-        return Response(AttachmentSerializer(att).data, status=201)
+        return Response(AttachmentSerializer(att, context={"request": request}).data, status=201)
 
 
 class OrderAttachmentDeleteView(APIView):
+    @transaction.atomic
     def delete(self, request: Request, pk: int, attachment_id: int) -> Response:
-        order = get_visible_order(request.user, pk)
+        from .services import _lock_order
+
+        order = _lock_order(request.user, pk)
         att = order.attachments.filter(pk=attachment_id).first()
         if att is None:
             raise NotFound()
-        if not request.user.is_admin and att.created_by_id != request.user.id:
+        if not request.user.is_admin and (
+            att.created_by_id != request.user.id
+            or order.assignee_id != request.user.id
+            or order.status != OrderStatus.IN_PROGRESS
+        ):
             raise Forbidden(code="forbidden", title="Только автор или админ")
-        att.file.delete(save=False)
+        storage, name = att.file.storage, att.file.name
         att.delete()
+        transaction.on_commit(lambda: storage.delete(name))
         return Response(status=204)

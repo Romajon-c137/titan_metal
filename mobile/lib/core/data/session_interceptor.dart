@@ -27,11 +27,13 @@ class SessionInterceptor extends Interceptor {
   }
 
   Future<void> _renew() async {
+    final generation = tokens.generation;
     final refresh = await tokens.readRefresh();
     if (refresh == null || refresh.isEmpty) throw StateError('Требуется вход');
     final response = await refreshDio.post<Map<String, dynamic>>(
         '/api/v1/auth/refresh',
         data: {'refresh': refresh});
+    if (tokens.generation != generation) throw StateError('Сессия завершена');
     final data = response.data!;
     await tokens.save(
         access: data['access'] as String, refresh: data['refresh'] as String);
@@ -62,6 +64,10 @@ class SessionInterceptor extends Interceptor {
           data: data is FormData ? data.clone() : data,
           extra: {...request.extra, 'sessionRetried': true});
       handler.resolve(await dio.fetch<dynamic>(retry));
+    } on DioException catch (refreshError) {
+      // Preserve transient refresh failures so the backend does not log out on 401.
+      handler.next(
+          refreshError.response?.statusCode == 401 ? error : refreshError);
     } catch (_) {
       handler.next(error);
     }

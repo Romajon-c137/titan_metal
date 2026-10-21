@@ -6,7 +6,9 @@ import '../models/models.dart';
 
 /// Состояние сессии в памяти приложения.
 class SessionState {
-  const SessionState({this.me});
+  const SessionState({this.me, this.isRestoring = false, this.restoreError});
+  final bool isRestoring;
+  final Object? restoreError;
   final Me? me;
   bool get isAuthenticated => me != null;
   bool get isAdmin => me?.role == Role.admin;
@@ -19,21 +21,36 @@ class SessionController extends Notifier<SessionState> {
     final backend = ref.watch(backendProvider);
     bool disposed = false;
     ref.onDispose(() => disposed = true);
-    if (backend is HttpBackend && backend.currentMe == null) {
-      Future.microtask(() async {
-        try {
-          await backend.restoreSession();
-          if (!disposed && state.me == null && backend.currentMe != null) {
-            state = SessionState(me: backend.currentMe);
-          }
-        } catch (_) {/* Login stays available when restoration fails. */}
-      });
+    final restoring = backend is HttpBackend && backend.currentMe == null;
+    if (restoring) {
+      Future.microtask(() => _restore(backend, () => disposed));
     }
     ref.listen(backendChangesProvider, (_, __) {
-      final me = backend.currentMe;
-      if (state.me != null) state = SessionState(me: me);
+      if (!state.isRestoring && state.restoreError == null) {
+        state = SessionState(me: backend.currentMe);
+      }
     });
-    return SessionState(me: backend.currentMe);
+    return SessionState(me: backend.currentMe, isRestoring: restoring);
+  }
+
+  Future<void> _restore(HttpBackend backend, bool Function() disposed) async {
+    try {
+      await backend.restoreSession();
+      if (!disposed()) state = SessionState(me: backend.currentMe);
+    } catch (error) {
+      if (!disposed()) {
+        state = SessionState(restoreError: error);
+      }
+    }
+  }
+
+  void retryRestore() {
+    final backend = ref.read(backendProvider);
+    if (backend is! HttpBackend || state.isRestoring) return;
+    state = const SessionState(isRestoring: true);
+    bool disposed = false;
+    ref.onDispose(() => disposed = true);
+    _restore(backend, () => disposed);
   }
 
   void setMe(Me me) => state = SessionState(me: me);

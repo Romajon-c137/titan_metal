@@ -4,6 +4,7 @@ from __future__ import annotations
 from django.db import models
 
 from apps.core.models import TimestampedModel
+from apps.accounts.enums import MasterGroup
 
 from .enums import OrderAction, OrderStatus, RequestKind, RequestStatus
 
@@ -11,6 +12,9 @@ from .enums import OrderAction, OrderStatus, RequestKind, RequestStatus
 class Order(TimestampedModel):
     organization = models.ForeignKey("accounts.Organization", on_delete=models.PROTECT, related_name="orders")
     number = models.BigIntegerField(editable=False)
+    work_group = models.CharField(
+        max_length=16, choices=MasterGroup.choices, default=MasterGroup.PRIMARY
+    )
     title = models.CharField(max_length=120)
     description = models.TextField(blank=True)
     district = models.ForeignKey("districts.District", on_delete=models.PROTECT, related_name="+")

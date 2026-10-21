@@ -78,6 +78,7 @@ class AdministrationTests(TestCase):
                 "full_name": "New Person",
                 "phone": "0700000011",
                 "password": "NewStaffPass!2026",
+                "work_group": "street",
                 "age": 30,
                 "experience_years": 8,
                 "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -93,6 +94,7 @@ class AdministrationTests(TestCase):
         self.assertEqual(user.position, "Installer")
         self.assertEqual(user.age, 30)
         self.assertEqual(user.experience_years, 8)
+        self.assertEqual(user.work_group, "street")
         self.assertEqual(result.data["photo"], user.photo)
         self.assertNotIn("photo", AdministrationAudit.objects.first().data)
         client = APIClient()
@@ -117,6 +119,7 @@ class AdministrationTests(TestCase):
                     "full_name": "Person",
                     "phone": self.employee.phone,
                     "password": "NewStaffPass!2026",
+                    "work_group": "primary",
                 },
             ).status_code,
             409,
@@ -124,6 +127,18 @@ class AdministrationTests(TestCase):
         self.assertEqual(
             self.post("team", {"full_name": "Person", "phone": "+996700000011"}).status_code, 422
         )
+
+    def test_employee_group_is_required_on_creation(self):
+        result = self.post(
+            "team",
+            {
+                "full_name": "Без группы",
+                "phone": "+996700000019",
+                "password": "NewStaffPass!2026",
+            },
+        )
+        self.assertEqual(result.status_code, 422, result.data)
+        self.assertIn("work_group", result.data["errors"])
 
     def test_cross_organization_user_edit_and_revoke_rejected(self):
         org = Organization.objects.create(name="Other", slug="other")

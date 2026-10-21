@@ -10,6 +10,7 @@ import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/money_field.dart';
 import '../../design_system/widgets/status_badge.dart';
 import '../order_requests/create_request_sheet.dart';
@@ -58,6 +59,16 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
   }
 
   Future<void> _return(int id, Order order) async {
+    if (order.status == OrderStatus.completed) {
+      await _reason(context, title: 'Вернуть на проверку', run: (reason) async {
+        await _handle(
+            () => ref
+                .read(backendProvider)
+                .returnOrder(id: id, reason: reason, toPool: false),
+            successMessage: 'Заказ возвращён на проверку');
+      });
+      return;
+    }
     final res = await showDialog<({String reason, bool toPool})>(
       context: context,
       builder: (_) => _ReturnDialog(),
@@ -71,31 +82,59 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
             res.toPool ? 'Вернули в общий список' : 'Вернули исполнителю');
   }
 
+  Future<void> _approve(Order order) async {
+    final finalAmount = await showDialog<int>(
+      context: context,
+      builder: (_) => const _ApproveDialog(),
+    );
+    if (finalAmount == null) return;
+    await _handle(
+      () => ref.read(backendProvider).approveOrder(
+            id: order.id,
+            finalAmount: finalAmount,
+          ),
+      successMessage: 'Заказ одобрен',
+    );
+  }
+
   Future<void> _reason(BuildContext ctx,
       {required String title,
       required Future<void> Function(String reason) run}) async {
-    final controller = TextEditingController();
+    var reason = '';
+    final formKey = GlobalKey<FormState>();
     final ok = await showDialog<bool>(
       context: ctx,
-      builder: (_) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(title),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: 'Опишите причину'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            onChanged: (value) => reason = value.trim(),
+            maxLines: 3,
+            maxLength: 500,
+            decoration: const InputDecoration(hintText: 'Опишите причину'),
+            validator: (value) => (value ?? '').trim().length < 3
+                ? 'Укажите причину: минимум 3 символа'
+                : null,
+          ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Отмена')),
           FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
+              onPressed: () {
+                if (formKey.currentState!.validate()) {
+                  Navigator.of(dialogContext).pop(true);
+                }
+              },
               child: const Text('Подтвердить')),
         ],
       ),
     );
-    if (ok == true && controller.text.trim().length >= 3) {
-      await run(controller.text.trim());
+
+    if (ok == true && ctx.mounted) {
+      await run(reason);
     }
   }
 
@@ -171,9 +210,7 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
                                   );
                                   if (ok == true) _load();
                                 },
-                                onApprove: () => _handle(
-                                    () => backend.approveOrder(id: order.id),
-                                    successMessage: 'Заказ одобрен'),
+                                onApprove: () => _approve(order),
                                 onReturn: () => _return(order.id, order),
                                 onCancel: () => _reason(context,
                                     title: 'Отменить заказ', run: (r) async {
@@ -380,8 +417,13 @@ class _FullBody extends ConsumerWidget {
       _DetailSection(
           title: 'Исполнитель',
           icon: Icons.engineering_outlined,
-          child: Text(order.assignee?.fullName ?? 'Ещё не назначен',
-              style: text.bodyLarge)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            MasterGroupBadge(group: order.workGroup),
+            const SizedBox(height: 8),
+            Text(order.assignee?.fullName ?? 'Ещё не назначен',
+                style: text.bodyLarge),
+          ])),
       _DetailSection(
           title: 'Фотографии',
           icon: Icons.photo_library_outlined,
@@ -517,7 +559,9 @@ class _ActionsBar extends StatelessWidget {
           children.add(OutlinedButton.icon(
               onPressed: onReturn,
               icon: const Icon(Icons.undo),
-              label: const Text('Вернуть')));
+              label: Text(order.status == OrderStatus.completed
+                  ? 'Вернуть назад'
+                  : 'Вернуть')));
         case OrderAction.cancel:
           children.add(OutlinedButton.icon(
               onPressed: onCancel,
@@ -561,6 +605,59 @@ class _ActionsBar extends StatelessWidget {
 class _ReturnDialog extends StatefulWidget {
   @override
   State<_ReturnDialog> createState() => _ReturnDialogState();
+}
+
+class _ApproveDialog extends StatefulWidget {
+  const _ApproveDialog();
+
+  @override
+  State<_ApproveDialog> createState() => _ApproveDialogState();
+}
+
+class _ApproveDialogState extends State<_ApproveDialog> {
+  final _amount = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = parseMoney(_amount.text);
+    if (value == null || value > 2147483647) {
+      setState(() => _error = 'Укажите окончательную сумму в сомах');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Одобрить заказ'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Укажите окончательную сумму, за которую завершён заказ.'),
+          const SizedBox(height: AppSpacing.m),
+          MoneyField(controller: _amount, label: 'Окончательная сумма'),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: const TextStyle(color: AppColors.danger)),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Отмена')),
+        FilledButton(onPressed: _submit, child: const Text('Одобрить')),
+      ],
+    );
+  }
 }
 
 class _ReturnDialogState extends State<_ReturnDialog> {

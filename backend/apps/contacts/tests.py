@@ -1,5 +1,6 @@
 from django.test import TestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
 from apps.accounts.models import Organization, User
 from apps.conversations.models import Conversation, Message
 from apps.conversations.selectors import conversation_list, conversation_title
@@ -31,6 +32,29 @@ class ContactWorkflowTests(TestCase):
         self.assertEqual(first.pk, second.pk)
         self.conv.refresh_from_db()
         self.assertEqual(self.conv.contact_id, first.pk)
+
+    def test_admin_can_load_contact_for_editing(self):
+        contact = contact_from_chat(actor=self.actor, conversation_id=self.conv.id)
+        client = APIClient()
+        client.force_authenticate(self.actor)
+
+        response = client.get(f"/api/v1/contacts/{contact.id}", secure=True)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["id"], contact.id)
+        self.assertEqual(response.data["display_name"], contact.display_name)
+
+    def test_employee_cannot_load_contact_edit_endpoint(self):
+        contact = contact_from_chat(actor=self.actor, conversation_id=self.conv.id)
+        employee = User.objects.create(
+            organization=self.org, phone="+996700000099", role="employee"
+        )
+        client = APIClient()
+        client.force_authenticate(employee)
+
+        response = client.get(f"/api/v1/contacts/{contact.id}", secure=True)
+
+        self.assertEqual(response.status_code, 403)
 
     def test_available_whatsapp_contact_creates_openable_chat(self):
         contact = create_contact(

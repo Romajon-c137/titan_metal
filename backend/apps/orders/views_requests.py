@@ -11,7 +11,11 @@ from apps.core.pagination import CursorPage
 
 from . import request_services
 from .request_selectors import filter_requests, pending_count, visible_requests
-from .serializers import OrderRequestCreateSerializer, serialize_request
+from .serializers import (
+    OrderRequestApproveSerializer,
+    OrderRequestCreateSerializer,
+    serialize_request,
+)
 
 
 class OrderRequestListView(APIView):
@@ -60,8 +64,11 @@ class CreateRequestForOrderView(APIView):
 class ApproveRequestView(APIView):
     @idempotent
     def post(self, request: Request, pk: int) -> Response:
-        comment = request.data.get("comment", "") if isinstance(request.data, dict) else ""
-        req = request_services.approve_request(actor=request.user, request_id=pk, comment=comment)
+        payload = OrderRequestApproveSerializer(data=request.data or {})
+        payload.is_valid(raise_exception=True)
+        req = request_services.approve_request(
+            actor=request.user, request_id=pk, **payload.validated_data
+        )
         return Response(serialize_request(request.user, req))
 
 

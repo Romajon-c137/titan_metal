@@ -9,9 +9,12 @@ import 'package:intl/intl.dart';
 import '../../app/router.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/errors/problem.dart';
+import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/phone_field.dart';
+import '../../design_system/widgets/status_badge.dart';
 
 String _errorText(Object error) {
   if (error is Problem) {
@@ -101,7 +104,8 @@ class _AdministrationScreenState extends ConsumerState<AdministrationScreen> {
                               horizontal: 18, vertical: 8),
                           leading: Icon(icon,
                               color: Theme.of(context).colorScheme.primary),
-                          title: Text(title),
+                          title: Text(title,
+                              style: Theme.of(context).textTheme.titleMedium),
                           subtitle: Text(subtitle),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: tap));
@@ -274,10 +278,11 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                               Text(_auditLabel(item['action'])),
                                           subtitle: Text(
                                               '${item['actor']} · ${DateFormat('dd.MM.yyyy HH:mm').format(DateTime.parse(item['created_at'] as String).toLocal())}')));
-                                final active = item['is_active'] == true;
                                 final name =
                                     (item[team ? 'full_name' : 'name'] ?? '')
                                         as String;
+                                final masterGroup = MasterGroupX.parse(
+                                    item['work_group'] as String?);
                                 return Card(
                                     margin: const EdgeInsets.only(bottom: 12),
                                     child: ListTile(
@@ -288,10 +293,30 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                             child: Icon(team
                                                 ? Icons.person_outline
                                                 : Icons.place_outlined)),
-                                        title: Text(name),
-                                        subtitle: Text(team
-                                            ? '${item['phone']}\n${item['role'] == 'admin' ? 'Администратор' : 'Сотрудник'} · ${active ? 'Доступ открыт' : 'Доступ отключён'}'
-                                            : '${active ? 'Активен' : 'Скрыт'} · порядок ${item['sort_order']}'),
+                                        title: Text(name,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleMedium),
+                                        subtitle: team
+                                            ? Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text('${item['phone']}'),
+                                                  const SizedBox(height: 6),
+                                                  if (item['role'] == 'admin')
+                                                    const StatusBadge(
+                                                        label: 'Администратор',
+                                                        tone: BadgeTone.primary,
+                                                        dense: true)
+                                                  else
+                                                    MasterGroupBadge(
+                                                        group: masterGroup,
+                                                        dense: true),
+                                                ],
+                                              )
+                                            : Text(
+                                                '${item['is_active'] == true ? 'Активен' : 'Скрыт'} · порядок ${item['sort_order']}'),
                                         isThreeLine: team,
                                         trailing:
                                             const Icon(Icons.chevron_right),
@@ -332,7 +357,7 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
   final _form = GlobalKey<FormState>();
   final Map<String, TextEditingController> _fields = {};
   bool _busy = false, _showPassword = false, _active = true;
-  String _role = 'employee', _timezone = 'Asia/Bishkek';
+  String _role = 'employee', _workGroup = 'primary', _timezone = 'Asia/Bishkek';
   String? _error;
   String? _photo;
   Uint8List? _photoBytes;
@@ -351,6 +376,7 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
     }
     _active = widget.item?['is_active'] as bool? ?? true;
     _role = widget.item?['role'] as String? ?? 'employee';
+    _workGroup = widget.item?['work_group'] as String? ?? 'primary';
     _timezone = widget.item?['timezone'] as String? ?? 'Asia/Bishkek';
   }
 
@@ -456,6 +482,7 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
         }
         if (_photo != null) values['photo'] = _photo;
         values['role'] = _role;
+        if (_role == 'employee') values['work_group'] = _workGroup;
         values['is_active'] = _active;
         values['password'] = field('password').text;
         if (values['password'] == '') values.remove('password');
@@ -692,6 +719,33 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
                                                 : (v) =>
                                                     setState(() => _role = v!)),
                                         const SizedBox(height: 12),
+                                        if (_role == 'employee') ...[
+                                          DropdownButtonFormField<String>(
+                                              value: _workGroup,
+                                              isExpanded: true,
+                                              decoration: const InputDecoration(
+                                                  labelText:
+                                                      'Группа мастеров *'),
+                                              items: const [
+                                                DropdownMenuItem(
+                                                    value: 'primary',
+                                                    child: Text(
+                                                        'Основные мастера')),
+                                                DropdownMenuItem(
+                                                    value: 'street',
+                                                    child:
+                                                        Text('Уличный мастер')),
+                                                DropdownMenuItem(
+                                                    value: 'workshop',
+                                                    child:
+                                                        Text('Мастера Цеха')),
+                                              ],
+                                              onChanged: _busy
+                                                  ? null
+                                                  : (value) => setState(() =>
+                                                      _workGroup = value!)),
+                                          const SizedBox(height: 12),
+                                        ],
                                         SwitchListTile.adaptive(
                                             contentPadding: EdgeInsets.zero,
                                             title: const Text('Доступ открыт'),

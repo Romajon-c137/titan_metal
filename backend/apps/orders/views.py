@@ -1,6 +1,8 @@
 """HTTP views: заказы, назначение, действия, сотрудники для назначения."""
+
 from __future__ import annotations
 
+from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,7 +14,6 @@ from apps.core.pagination import CursorPage
 
 from . import services
 from .selectors import (
-    active_order_ids,
     employees_for_assign,
     filter_orders,
     get_visible_order,
@@ -20,21 +21,25 @@ from .selectors import (
     visible_orders,
 )
 from .serializers import (
+    ApproveBodySerializer,
     AssignBodySerializer,
-    CommentBodySerializer,
-    SubmitBodySerializer,
     OrderCreateSerializer,
     OrderEditSerializer,
     OrderTransitionSerializer,
     ReasonBodySerializer,
     ReturnBodySerializer,
+    SubmitBodySerializer,
     serialize_order,
 )
 
 
 class OrderListView(APIView):
     def get(self, request: Request) -> Response:
-        statuses = request.query_params.get("status", "").split(",") if request.query_params.get("status") else None
+        statuses = (
+            request.query_params.get("status", "").split(",")
+            if request.query_params.get("status")
+            else None
+        )
         district_id = request.query_params.get("district_id")
         assignee = request.query_params.get("assignee")
         qs = filter_orders(
@@ -44,6 +49,10 @@ class OrderListView(APIView):
             district_id=int(district_id) if district_id else None,
             assignee=assignee,
         )
+        if "contact_id" in request.query_params:
+            field = serializers.IntegerField(min_value=1)
+            contact_id = field.run_validation(request.query_params["contact_id"])
+            qs = qs.filter(contact_id=contact_id)
         paginator = CursorPage()
         page = paginator.paginate_queryset(qs, request)
         data = [serialize_order(request.user, o) for o in page]
@@ -68,7 +77,9 @@ class OrderDetailView(APIView):
         payload = OrderEditSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         version = payload.validated_data.pop("version")
-        order = services.edit_order(actor=request.user, order_id=pk, version=version, **payload.validated_data)
+        order = services.edit_order(
+            actor=request.user, order_id=pk, version=version, **payload.validated_data
+        )
         return Response(serialize_order(request.user, order))
 
 
@@ -80,10 +91,16 @@ class OrderCountsView(APIView):
 class OrderTransitionsView(APIView):
     def get(self, request: Request, pk: int) -> Response:
         order = get_visible_order(request.user, pk)
-        # для employee — только его заказ
+        # Employees can open only their own active order.
         if not request.user.is_admin and order.assignee_id != request.user.id:
             raise NotFound()
-        return Response({"results": OrderTransitionSerializer(order.transitions.order_by("created_at"), many=True).data})
+        return Response(
+            {
+                "results": OrderTransitionSerializer(
+                    order.transitions.order_by("created_at"), many=True
+                ).data
+            }
+        )
 
 
 class _ActionMixin:
@@ -96,9 +113,11 @@ class _ActionMixin:
             payload.is_valid(raise_exception=True)
             order = services.submit_order(actor=request.user, order_id=pk, **payload.validated_data)
         elif self.action == "approve":
-            payload = CommentBodySerializer(data=request.data)
+            payload = ApproveBodySerializer(data=request.data)
             payload.is_valid(raise_exception=True)
-            order = services.approve_order(actor=request.user, order_id=pk, **payload.validated_data)
+            order = services.approve_order(
+                actor=request.user, order_id=pk, **payload.validated_data
+            )
         elif self.action == "take":
             order = services.take_order(actor=request.user, order_id=pk)
         elif self.action == "assign":
@@ -108,7 +127,9 @@ class _ActionMixin:
         elif self.action == "unassign":
             payload = ReasonBodySerializer(data=request.data)
             payload.is_valid(raise_exception=True)
-            order = services.unassign_order(actor=request.user, order_id=pk, **payload.validated_data)
+            order = services.unassign_order(
+                actor=request.user, order_id=pk, **payload.validated_data
+            )
         elif self.action == "return":
             payload = ReturnBodySerializer(data=request.data)
             payload.is_valid(raise_exception=True)
@@ -151,8 +172,11 @@ class CancelView(_ActionMixin, APIView):
 
 
 class EmployeeListView(APIView):
-    permission_classes = APIView.permission_classes + [IsAdmin]
+    permission_classes = (*APIView.permission_classes, IsAdmin)
 
     def get(self, request: Request) -> Response:
         query = request.query_params.get("query", "")
-        return Response({"results": employees_for_assign(request.user, query=query)})
+        work_group = request.query_params.get("work_group")
+        return Response(
+            {"results": employees_for_assign(request.user, query=query, work_group=work_group)}
+        )

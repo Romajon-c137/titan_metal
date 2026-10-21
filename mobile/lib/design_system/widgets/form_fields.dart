@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 class LabeledField extends StatelessWidget {
-  const LabeledField({super.key, required this.label, required this.child, this.hint});
+  const LabeledField(
+      {super.key, required this.label, required this.child, this.hint});
   final String label;
   final String? hint;
   final Widget child;

@@ -16,6 +16,7 @@ from .selectors import conversation_title
 
 class ConversationSerializer(serializers.ModelSerializer):
     title = serializers.SerializerMethodField()
+    latest_order_status = serializers.CharField(read_only=True, allow_null=True, default=None)
     connection_state = serializers.CharField(source="instance.state", read_only=True)
 
     def get_title(self, obj: Conversation) -> str:
@@ -43,6 +44,7 @@ class ConversationSerializer(serializers.ModelSerializer):
             "contact_id",
             "kind",
             "connection_state",
+            "latest_order_status",
         )
 
 

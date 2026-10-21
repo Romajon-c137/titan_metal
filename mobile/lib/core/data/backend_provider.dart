@@ -26,7 +26,9 @@ final backendProvider = Provider<Backend>((ref) {
     dio.close();
     refreshDio.close();
   });
-  return HttpBackend(dio: dio, tokens: tokens);
+  final backend = HttpBackend(dio: dio, tokens: tokens);
+  ref.onDispose(backend.dispose);
+  return backend;
 });
 
 /// Стрим изменений backend'а. Экраны используют его чтобы перечитаться после действий.

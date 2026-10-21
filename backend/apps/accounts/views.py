@@ -22,6 +22,7 @@ from .serializers import (
 
 class LoginView(APIView):
     permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def post(self, request: Request) -> Response:
         payload = LoginRequestSerializer(data=request.data)
@@ -32,9 +33,7 @@ class LoginView(APIView):
                 {
                     **result["tokens"],
                     "user": MeSerializer(
-                        request.user
-                        if request.user.is_authenticated
-                        else _me_from_tokens(result["tokens"])
+                        _me_from_tokens(result["tokens"])
                     ).data,
                 },
                 status=200,
@@ -44,6 +43,7 @@ class LoginView(APIView):
 
 class OtpRequestView(APIView):
     permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def post(self, request: Request) -> Response:
         payload = OtpRequestSerializer(data=request.data)
@@ -53,6 +53,7 @@ class OtpRequestView(APIView):
 
 class OtpVerifyView(APIView):
     permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def post(self, request: Request) -> Response:
         payload = OtpVerifySerializer(data=request.data)
@@ -63,17 +64,22 @@ class OtpVerifyView(APIView):
 
 class PasswordSetView(APIView):
     permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def post(self, request: Request) -> Response:
         payload = PasswordSetSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         return Response(
-            services.set_password_from_token(**payload.validated_data)["tokens"], status=200
+            services.set_password_from_token(
+                token=payload.validated_data["password_setup_token"],
+                password=payload.validated_data["password"],
+            )["tokens"], status=200
         )
 
 
 class RefreshView(APIView):
     permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def post(self, request: Request) -> Response:
         from django.db import transaction
@@ -97,6 +103,11 @@ class RefreshView(APIView):
                 or not refresh.get("device_id")
             ):
                 raise Unauthenticated(code="token_invalid", title="Войдите заново")
+            # The first validation happened before waiting on the user lock.
+            try:
+                refresh.check_blacklist()
+            except TokenError as exc:
+                raise Unauthenticated(code="token_invalid", title="Войдите заново") from exc
             refresh.blacklist()
             return Response(issue_tokens(user, refresh["device_id"]), status=200)
 

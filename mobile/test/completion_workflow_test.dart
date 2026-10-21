@@ -4,6 +4,7 @@ import 'package:custom_messenger/core/models/models.dart';
 import 'package:custom_messenger/core/session/token_storage.dart';
 import 'package:custom_messenger/design_system/theme.dart';
 import 'package:custom_messenger/features/orders/orders_screen.dart';
+import 'package:custom_messenger/features/orders/order_details_screen.dart';
 import 'package:custom_messenger/features/orders/submit_report_screen.dart';
 import 'package:custom_messenger/features/order_requests/requests_screen.dart';
 import 'package:dio/dio.dart';
@@ -12,9 +13,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
-import 'package:custom_messenger/design_system/widgets/money_field.dart';
 
-Order fixture() => Order.fromJson({
+Order fixture({int? finalAmount}) => Order.fromJson({
       'id': 15,
       'number': 15,
       'status': 'review',
@@ -24,13 +24,14 @@ Order fixture() => Order.fromJson({
       'version': 2,
       'created_at': '2026-10-02T08:00:00Z',
       'assignee': {'id': 2, 'full_name': 'Исполнитель'},
-      'final_amount': 12500,
+      'allowed_actions': ['approve', 'return'],
+      'final_amount': finalAmount,
     });
 
 class ReportBackend extends HttpBackend {
   ReportBackend()
       : super(dio: Dio(), tokens: TokenStorage(const FlutterSecureStorage()));
-  int? submittedAmount;
+  bool submitted = false;
   bool photos = true;
   @override
   Future<Order> getOrder(int id) async => fixture();
@@ -51,26 +52,38 @@ class ReportBackend extends HttpBackend {
           : [];
   @override
   Future<Order> submitWithReport(
-      {required int orderId,
-      required List<int> reportIds,
-      required int finalAmount,
-      String comment = ''}) async {
-    submittedAmount = finalAmount;
+      {required int orderId, required List<int> reportIds}) async {
+    submitted = true;
     return fixture();
   }
 }
 
 class ReviewBackend extends FakeBackend {
+  int? approvedAmount;
+
+  @override
+  Future<Order> getOrder(int id) async => fixture();
+
   @override
   Future<List<Order>> listOrders(
-          {Set<OrderStatus>? statuses, int? districtId, bool onlyMine = false}) async =>
+          {Set<OrderStatus>? statuses,
+          int? districtId,
+          int? contactId,
+          bool onlyMine = false}) async =>
       statuses?.contains(OrderStatus.review) == true ? [fixture()] : [];
+
+  @override
+  Future<Order> approveOrder(
+      {required int id, required int finalAmount, String comment = ''}) async {
+    approvedAmount = finalAmount;
+    return fixture(finalAmount: finalAmount);
+  }
 }
 
 void main() {
   testWidgets('order card shows assigned master', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: OrderCard(order: fixture()))));
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: OrderCard(order: fixture()))));
     expect(find.text('Мастер: Исполнитель'), findsOneWidget);
     expect(find.byIcon(Icons.engineering_outlined), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -104,14 +117,13 @@ void main() {
             theme: buildLightTheme(), home: const RequestsScreen())));
     await tester.pumpAndSettle();
     expect(find.byType(ReviewOrderCard), findsOneWidget);
-    expect(find.text('Окончательная сумма: ${formatMoney(12500)}'), findsOneWidget);
+    expect(find.textContaining('Окончательная сумма:'), findsNothing);
     expect(find.text('Проверить фотоотчёт и одобрить'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'report requires final amount and submits existing photos on retry',
+  testWidgets('employee submits existing photo report without final amount',
       (tester) async {
     final backend = ReportBackend();
     await tester.pumpWidget(ProviderScope(
@@ -129,28 +141,41 @@ void main() {
     await tester.tap(find.text('Открыть'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    final amount = find.byType(TextFormField);
-    await tester.enterText(amount, '');
-    tester.testTextInput.hide();
-    await tester.pump();
-    await tester.ensureVisible(
-        find.byWidgetPredicate((w) => w is FilledButton));
+    expect(find.textContaining('Окончательная сумма'), findsNothing);
     await tester
-        .tap(find.byWidgetPredicate((w) => w is FilledButton));
+        .ensureVisible(find.byWidgetPredicate((w) => w is FilledButton));
+    await tester.tap(find.byWidgetPredicate((w) => w is FilledButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Укажите окончательную сумму в сомах'), findsOneWidget);
-    expect(backend.submittedAmount, isNull);
-    await tester.enterText(amount, '18000');
-    tester.testTextInput.hide();
-    await tester.ensureVisible(
-        find.byWidgetPredicate((w) => w is FilledButton));
-    await tester
-        .tap(find.byWidgetPredicate((w) => w is FilledButton));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(backend.submittedAmount, 18000);
+    expect(backend.submitted, isTrue);
     expect(find.text('Открыть'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('administrator enters final amount when approving',
+      (tester) async {
+    final backend = ReviewBackend();
+    await tester.runAsync(() => backend.login(
+        phone: '+996700000001',
+        password: 'admin1234',
+        deviceId: 'demo-device'));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [backendProvider.overrideWithValue(backend)],
+        child: MaterialApp(
+            theme: buildLightTheme(),
+            home: const OrderDetailsScreen(orderId: 15))));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Одобрить'));
+    await tester.tap(find.text('Одобрить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Одобрить заказ'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Одобрить'));
+    await tester.pump();
+    expect(find.text('Укажите окончательную сумму в сомах'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '18500');
+    await tester.tap(find.widgetWithText(FilledButton, 'Одобрить'));
+    await tester.pumpAndSettle();
+    expect(backend.approvedAmount, 18500);
     expect(tester.takeException(), isNull);
   });
 }

@@ -61,14 +61,14 @@ class UserAdmin(BaseUserAdmin):
     form = StaffProfileForm
     add_form = StaffProfileForm
     ordering = ("phone",)
-    list_display = ("phone", "full_name", "role", "organization", "is_active", "is_staff")
-    list_filter = ("role", "is_active", "organization")
+    list_display = ("phone", "full_name", "role", "work_group", "organization", "is_active", "is_staff")
+    list_filter = ("role", "work_group", "is_active", "organization")
     search_fields = ("phone", "full_name")
     fieldsets = (
         (None, {"fields": ("phone", "password")}),
         (
             "Основное",
-            {"fields": ("full_name", "role", "organization", "phone_verified_at", "token_version")},
+            {"fields": ("full_name", "role", "work_group", "organization", "phone_verified_at", "token_version")},
         ),
         (
             "Права",
@@ -78,7 +78,7 @@ class UserAdmin(BaseUserAdmin):
         ("Даты", {"fields": ("last_login", "last_seen_at")}),
     )
     add_fieldsets = (
-        (None, {"classes": ("wide",), "fields": ("phone", "full_name", "role", "organization", "age", "experience_years", "photo_upload")}),
+        (None, {"classes": ("wide",), "fields": ("phone", "full_name", "role", "work_group", "organization", "age", "experience_years", "photo_upload")}),
     )
     readonly_fields = ("last_login", "last_seen_at", "phone_verified_at", "token_version", "photo_preview")
 

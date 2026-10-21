@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from apps.core.models import TimestampedModel
 
-from .enums import OtpPurpose, Role
+from .enums import MasterGroup, OtpPurpose, Role
 
 
 class Organization(models.Model):
@@ -79,6 +79,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     phone = models.CharField(max_length=20, unique=True)
     full_name = models.CharField(max_length=120, blank=True)
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.EMPLOYEE)
+    work_group = models.CharField(
+        max_length=16, choices=MasterGroup.choices, default=MasterGroup.PRIMARY
+    )
     position = models.CharField(max_length=120, blank=True, db_default="")
     note = models.TextField(blank=True, db_default="")
     age = models.PositiveSmallIntegerField(null=True, blank=True)

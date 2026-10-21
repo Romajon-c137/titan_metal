@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -21,15 +22,20 @@ class ContactsScreen extends ConsumerStatefulWidget {
 class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   final _search = TextEditingController();
   String _query = '';
+  Future<List<Contact>>? _future;
+  Timer? _debounce;
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(backendChangesProvider);
+    ref.listen(backendChangesProvider, (_, __) {
+      setState(() => _future = null);
+    });
     return Scaffold(
       appBar: AppBar(title: const Text('Контакты')),
       floatingActionButton: FloatingActionButton.extended(
@@ -39,7 +45,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                     builder: (_) =>
                         const ContactCreateScreen(returnContact: true)));
             if (!mounted || contact == null) return;
-            setState(() {});
+            setState(() => _future = null);
             if (contact.conversationId != null) {
               context.go(AppRoutes.chat(contact.conversationId!));
             }
@@ -55,18 +61,30 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
               decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.search),
                   hintText: 'Поиск по имени или номеру'),
-              onChanged: (v) => setState(() => _query = v),
+              onChanged: (v) {
+                _debounce?.cancel();
+                _debounce = Timer(const Duration(milliseconds: 300), () {
+                  if (mounted)
+                    setState(() {
+                      _query = v;
+                      _future = null;
+                    });
+                });
+              },
             ),
           ),
           Expanded(
             child: FutureBuilder<List<Contact>>(
-              future: ref.watch(backendProvider).contacts(query: _query),
+              future: _future ??=
+                  ref.read(backendProvider).contacts(query: _query),
               builder: (_, snap) {
                 if (snap.connectionState != ConnectionState.done)
                   return const AppLoader();
                 if (snap.hasError)
                   return AppErrorView(
-                      message: (snap.error as Problem).userMessage);
+                      message: snap.error is Problem
+                          ? (snap.error as Problem).userMessage
+                          : 'Не удалось загрузить контакты');
                 final list = snap.data ?? const [];
                 if (list.isEmpty)
                   return const EmptyState(title: 'Контакты не найдены');
@@ -79,10 +97,13 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                       onTap: () => context.push(AppRoutes.contactEdit(c.id)),
                       leading: CircleAvatar(
                         backgroundColor: AppColors.primarySoft,
-                        child: Text(c.displayName.characters.first,
+                        child: Text(
+                            c.displayName.isEmpty
+                                ? '?'
+                                : c.displayName.characters.first,
                             style: const TextStyle(
                                 color: AppColors.primary,
-                                fontWeight: FontWeight.w700)),
+                                fontWeight: FontWeight.w800)),
                       ),
                       title: Text(c.displayName),
                       subtitle: Text(c.primaryPhone ?? ''),

@@ -4,7 +4,8 @@ class AppLoader extends StatelessWidget {
   const AppLoader({super.key});
 
   @override
-  Widget build(BuildContext context) => const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+  Widget build(BuildContext context) =>
+      const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
 }
 
 class AppErrorView extends StatelessWidget {
@@ -22,10 +23,13 @@ class AppErrorView extends StatelessWidget {
           children: [
             const Icon(Icons.error_outline, color: Colors.redAccent, size: 40),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium),
             if (onRetry != null) ...[
               const SizedBox(height: 16),
-              OutlinedButton(onPressed: onRetry, child: const Text('Повторить')),
+              OutlinedButton(
+                  onPressed: onRetry, child: const Text('Повторить')),
             ],
           ],
         ),

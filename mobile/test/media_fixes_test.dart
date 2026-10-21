@@ -36,21 +36,49 @@ class TestPlayer implements AudioPlayer {
   @override
   Future<void> setReleaseMode(ReleaseMode mode) async {}
   @override
-  Future<void> play(Source source, {double? volume, double? balance, AudioContext? ctx, Duration? position, PlayerMode? mode}) async {
-    state = PlayerState.playing; states.add(state);
+  Future<void> play(Source source,
+      {double? volume,
+      double? balance,
+      AudioContext? ctx,
+      Duration? position,
+      PlayerMode? mode}) async {
+    state = PlayerState.playing;
+    states.add(state);
   }
+
   @override
-  Future<void> pause() async { state = PlayerState.paused; states.add(state); }
+  Future<void> pause() async {
+    state = PlayerState.paused;
+    states.add(state);
+  }
+
   @override
-  Future<void> resume() async { state = PlayerState.playing; states.add(state); }
+  Future<void> resume() async {
+    state = PlayerState.playing;
+    states.add(state);
+  }
+
   @override
-  Future<void> stop() async { stops++; state = PlayerState.stopped; states.add(state); }
-  void complete() { state = PlayerState.completed; completions.add(null); }
+  Future<void> stop() async {
+    stops++;
+    state = PlayerState.stopped;
+    states.add(state);
+  }
+
+  void complete() {
+    state = PlayerState.completed;
+    completions.add(null);
+  }
+
   @override
   Future<void> dispose() async {
     updater?.dispose();
-    await positions.close(); await durations.close(); await states.close(); await completions.close();
+    await positions.close();
+    await durations.close();
+    await states.close();
+    await completions.close();
   }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -59,16 +87,28 @@ class FilterBackend extends FakeBackend {
   int districtLoads = 0;
   final pending = Completer<List<Order>>();
   @override
-  Future<List<District>> districts() { districtLoads++; return super.districts(); }
+  Future<List<District>> districts() {
+    districtLoads++;
+    return super.districts();
+  }
+
   @override
-  Future<List<Order>> listOrders({Set<OrderStatus>? statuses, int? districtId, bool onlyMine = false}) =>
-    districtId == 1 ? pending.future : Future.value([]);
+  Future<List<Order>> listOrders(
+          {Set<OrderStatus>? statuses,
+          int? districtId,
+          int? contactId,
+          bool onlyMine = false}) =>
+      districtId == 1 ? pending.future : Future.value([]);
 }
 
 void main() {
-  testWidgets('audio thumb advances, completion restores play, switching stops prior recording', (tester) async {
+  testWidgets(
+      'audio thumb advances, completion restores play, switching stops prior recording',
+      (tester) async {
     final first = TestPlayer(), second = TestPlayer();
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Column(children: [
       AudioMessagePlayer(url: 'first', color: Colors.blue, player: first),
       AudioMessagePlayer(url: 'second', color: Colors.blue, player: second),
     ]))));
@@ -93,11 +133,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('district controls stay visible while filtered content loads', (tester) async {
+  testWidgets('district controls stay visible while filtered content loads',
+      (tester) async {
     final backend = FilterBackend();
-    await tester.runAsync(() => backend.login(phone: '+996700000001', password: 'admin1234', deviceId: 'demo-device'));
-    await tester.pumpWidget(ProviderScope(overrides: [backendProvider.overrideWithValue(backend)],
-      child: const MaterialApp(home: OrdersScreen())));
+    await tester.runAsync(() => backend.login(
+        phone: '+996700000001',
+        password: 'admin1234',
+        deviceId: 'demo-device'));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [backendProvider.overrideWithValue(backend)],
+        child: const MaterialApp(home: OrdersScreen())));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Все районы'), findsOneWidget);
@@ -105,7 +150,11 @@ void main() {
     await tester.pump();
     expect(find.widgetWithText(ChoiceChip, 'Ош'), findsOneWidget);
     expect(find.widgetWithText(ChoiceChip, 'Все районы'), findsOneWidget);
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Ош')).selected, isTrue);
+    expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Ош'))
+            .selected,
+        isTrue);
     expect(backend.districtLoads, 1);
     backend.pending.complete([]);
     await tester.pumpAndSettle();
@@ -113,18 +162,25 @@ void main() {
   });
 
   testWidgets('photo opens inside app with zoom and swipe', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Builder(builder: (ctx) => Scaffold(body: TextButton(
-      onPressed: () => PhotoViewer.open(ctx, ['', '']), child: const Text('Фото'))))));
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (ctx) => Scaffold(
+                body: TextButton(
+                    onPressed: () => PhotoViewer.open(ctx, ['', '']),
+                    child: const Text('Фото'))))));
     await tester.tap(find.text('Фото'));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(PhotoViewer), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsWidgets);
     expect(find.text('Фото 1 из 2'), findsOneWidget);
     await tester.drag(find.byType(PageView), const Offset(-700, 0));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Фото 2 из 2'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PhotoViewer), findsNothing);
   });
 }

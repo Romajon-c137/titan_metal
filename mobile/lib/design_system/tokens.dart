@@ -27,6 +27,12 @@ class AppColors {
   static const warning = Color(0xFFB8860B);
   static const warningSoft = Color(0xFFFDF3D7);
 
+  // Рабочие группы
+  static const streetGroup = Color(0xFFC0266D);
+  static const streetGroupSoft = Color(0xFFFCE7F3);
+  static const workshopGroup = Color(0xFFD76A00);
+  static const workshopGroupSoft = Color(0xFFFFE8CC);
+
   // Dark
   static const inkDark = Color(0xFFE8EDF5);
   static const inkDarkSecondary = Color(0xFFB2BDD3);
