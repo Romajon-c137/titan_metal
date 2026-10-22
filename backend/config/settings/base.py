@@ -97,7 +97,8 @@ DATABASES = {
         default="postgres://crm:crm@localhost:5432/crm",
     ),
 }
-DATABASES["default"]["CONN_MAX_AGE"] = 60
+# ASGI requests must not retain thread-local database connections.
+DATABASES["default"]["CONN_MAX_AGE"] = 0
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 DATABASES["default"]["ATOMIC_REQUESTS"] = False
 
@@ -224,6 +225,8 @@ PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:8000")
 DJANGO_ADMIN_PATH = env("DJANGO_ADMIN_PATH", default="admin/")
 PBX_IMPORT_TOKEN = env("PBX_IMPORT_TOKEN", default="")
 PBX_RECORDINGS_ROOT = env("PBX_RECORDINGS_ROOT", default="/pbx-recordings")
+PBX_OUTGOING_SPOOL = env("PBX_OUTGOING_SPOOL", default="/pbx-outgoing")
+PBX_TMP_SPOOL = env("PBX_TMP_SPOOL", default="/pbx-tmp")
 
 # --------------------- logging ----------------------
 LOGGING = {

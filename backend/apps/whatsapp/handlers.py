@@ -25,6 +25,8 @@ STATUS_ORDER = ["pending", "sending", "sent", "delivered", "read", "unknown", "f
 
 def dispatch(webhook: InboundWebhook) -> str:
     """Возвращает финальный статус InboundWebhook (processed/ignored)."""
+    if webhook.instance.provider == WhatsAppInstance.WAZZUP:
+        return _dispatch_wazzup(webhook.instance, webhook.payload)
     body = webhook.payload
     t = body.get("typeWebhook")
     if body.get("messageData", {}).get("typeMessage") in {"editedMessage", "deletedMessage"}:
@@ -34,6 +36,81 @@ def dispatch(webhook: InboundWebhook) -> str:
     if handler is None:
         return InboundWebhook.IGNORED
     handler(webhook.instance, body)
+    return InboundWebhook.PROCESSED
+
+
+def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
+    """Normalize one Wazzup v3 event into the existing conversation pipeline."""
+    event = body.get("wazzup_event")
+    data = body.get("data", {})
+    if event == "status":
+        _status(instance, {"idMessage": data.get("messageId"), "status": "failed" if data.get("status") == "error" else data.get("status")})
+        return InboundWebhook.PROCESSED
+    if event == "channel":
+        _state_instance_changed(instance, {"state": data.get("state")})
+        return InboundWebhook.PROCESSED
+    if event != "message" or not data.get("messageId"):
+        return InboundWebhook.IGNORED
+
+    stamp = data.get("dateTime")
+    try:
+        timestamp = int(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp())
+    except (TypeError, ValueError):
+        timestamp = int(timezone.now().timestamp())
+    raw_chat_id = str(data.get("chatId") or "")
+    chat_id = raw_chat_id if data.get("chatType") == "whatsgroup" else f"{raw_chat_id}@c.us"
+    if data.get("isDeleted") or data.get("isEdited"):
+        deleted = bool(data.get("isDeleted"))
+        _message_mutation(
+            instance,
+            {
+                "timestamp": timestamp,
+                "senderData": {"chatId": chat_id},
+                "messageData": {
+                    "typeMessage": "deletedMessage" if deleted else "editedMessage",
+                    ("deletedMessageData" if deleted else "editedMessageData"): {
+                        "stanzaId": data["messageId"],
+                        "textMessage": data.get("text", ""),
+                    },
+                },
+            },
+        )
+        return InboundWebhook.PROCESSED
+
+    kind = data.get("type", "text")
+    message_data: dict[str, Any] = {"typeMessage": {
+        "text": "textMessage", "image": "imageMessage", "audio": "audioMessage",
+        "video": "videoMessage", "document": "documentMessage", "vcard": "contactMessage",
+        "geo": "locationMessage", "missing_call": "callMessage",
+    }.get(kind, "unsupported")}
+    if kind == "text":
+        message_data["textMessageData"] = {"textMessage": data.get("text", "")}
+    elif data.get("contentUri"):
+        message_data["fileMessageData"] = {
+            "downloadUrl": data["contentUri"],
+            "fileName": data.get("fileName", ""),
+            "mimeType": data.get("mimeType", ""),
+            "caption": data.get("text", ""),
+        }
+    if data.get("quotedMessage"):
+        message_data["quoted_provider_id"] = data["quotedMessage"].get("messageId")
+    contact = data.get("contact") or {}
+    normalized = {
+        "typeWebhook": "outgoingMessageReceived" if data.get("isEcho") else "incomingMessageReceived",
+        "idMessage": data["messageId"],
+        "timestamp": timestamp,
+        "senderData": {
+            "chatId": chat_id,
+            "sender": chat_id,
+            "senderName": contact.get("name") or data.get("authorName") or "",
+            "chatName": contact.get("name") or "",
+            "avatarUrl": contact.get("avatarUri") or "",
+        },
+        "messageData": message_data,
+    }
+    _incoming_message(instance, normalized)
+    if data.get("status") not in {None, "inbound"}:
+        _status(instance, {"idMessage": data["messageId"], "status": "failed" if data["status"] == "error" else data["status"]})
     return InboundWebhook.PROCESSED
 
 
@@ -88,6 +165,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
     kind = "group" if chat_id.endswith("@g.us") else "private"
     outgoing = body.get("typeWebhook") == "outgoingMessageReceived"
     peer_name = "" if outgoing else (sender.get("senderName") or "")
+    avatar_url = str(sender.get("avatarUrl") or "")
     provider_id = body.get("idMessage")
     ts_raw = body.get("timestamp")
     ts = datetime.fromtimestamp(int(ts_raw), tz=UTC) if ts_raw else None
@@ -162,6 +240,11 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
         )
         if conv.contact_id is None and contact is not None:
             conv.contact = contact
+        if avatar_url:
+            conv.avatar_url = avatar_url
+            if contact and contact.avatar_url != avatar_url:
+                contact.avatar_url = avatar_url
+                contact.save(update_fields=["avatar_url", "updated_at"])
 
         msg, created = Message.objects.get_or_create(
             conversation=conv,
@@ -202,6 +285,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
                 "updated_at",
                 "contact",
                 "title",
+                "avatar_url",
             ]
         )
 

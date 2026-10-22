@@ -5,8 +5,8 @@ from .models import InboundWebhook, WhatsAppInstance
 
 @admin.register(WhatsAppInstance)
 class WhatsAppInstanceAdmin(admin.ModelAdmin):
-    list_display = ("id_instance", "organization", "state", "is_active", "webhook_slug")
-    list_filter = ("is_active", "organization")
+    list_display = ("id_instance", "provider", "wazzup_channel_id", "organization", "state", "is_active", "webhook_slug")
+    list_filter = ("provider", "is_active", "organization")
 
 
 @admin.register(InboundWebhook)

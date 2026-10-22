@@ -8,16 +8,28 @@ from datetime import timedelta
 from pathlib import Path
 
 from celery import shared_task
+from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from .client import GreenApiClient, GreenApiError
-from .config import get_credentials
+from .config import get_credentials, get_wazzup_credentials
 from .handlers import dispatch
 from .models import InboundWebhook, WhatsAppInstance
+from .wazzup import WazzupClient, WazzupError
 
 log = logging.getLogger(__name__)
+
+ProviderError = (GreenApiError, WazzupError)
+
+
+def _provider_client(instance: WhatsAppInstance):
+    if instance.provider == WhatsAppInstance.WAZZUP:
+        creds = get_wazzup_credentials(str(instance.wazzup_channel_id or ""))
+        return WazzupClient(creds) if creds else None
+    creds = get_credentials(instance.id_instance)
+    return GreenApiClient(creds=creds) if creds else None
 
 
 def _connection_state(instance, client):
@@ -35,12 +47,12 @@ def _connection_state(instance, client):
 @shared_task(name="whatsapp.refresh_states")
 def refresh_states() -> None:
     for instance in WhatsAppInstance.objects.filter(is_active=True):
-        creds = get_credentials(instance.id_instance)
-        if not creds:
+        client = _provider_client(instance)
+        if not client:
             continue
         try:
-            _connection_state(instance, GreenApiClient(creds=creds))
-        except GreenApiError:
+            _connection_state(instance, client)
+        except ProviderError:
             log.warning("WhatsApp connection state could not be checked")
 
 
@@ -62,12 +74,13 @@ def recover_inbound() -> None:
 
 def _ready_to_send(task, msg, client):
     try:
-        if _connection_state(msg.conversation.instance, client) == "authorized":
+        expected = "active" if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP else "authorized"
+        if _connection_state(msg.conversation.instance, client) == expected:
             return True
         _handle_error(
             task, msg, GreenApiError("WhatsApp is not connected", body={"code": "not_authorized"})
         )
-    except GreenApiError as exc:
+    except ProviderError as exc:
         # State reads have no send side effect and can safely be retried.
         _handle_error(
             task,
@@ -100,11 +113,10 @@ def message_action_task(message_id: int, operation_id: str) -> None:
         action["state"] = "processing"
         msg.payload = {**msg.payload, "message_action": action}
         msg.save(update_fields=["payload", "updated_at"])
-    creds = get_credentials(msg.conversation.instance.id_instance)
+    client = _provider_client(msg.conversation.instance)
     state = "failed"
     try:
-        if creds:
-            client = GreenApiClient(creds=creds)
+        if client:
             if action["kind"] == "edit":
                 client.edit_message(
                     chat_id=msg.conversation.wa_chat_id,
@@ -116,7 +128,7 @@ def message_action_task(message_id: int, operation_id: str) -> None:
                     chat_id=msg.conversation.wa_chat_id, message_id=msg.provider_message_id
                 )
             state = "accepted"
-    except GreenApiError as exc:
+    except ProviderError as exc:
         state = "unknown" if exc.ambiguous else "failed"
     with transaction.atomic():
         current = Message.objects.select_for_update().get(pk=message_id)
@@ -199,14 +211,14 @@ def _prepare_send(message_id: int):
         or msg.provider_message_id
     ):
         return None, None
-    creds = get_credentials(msg.conversation.instance.id_instance)
-    if not creds:
+    client = _provider_client(msg.conversation.instance)
+    if not client:
         msg.status = "failed"
         msg.save(update_fields=["status", "updated_at"])
         return None, None
     msg.status = "sending"
     msg.save(update_fields=["status", "updated_at"])
-    return msg, GreenApiClient(creds=creds)
+    return msg, client
 
 
 def _finalize(msg, pid: str) -> None:
@@ -223,13 +235,22 @@ def _finalize(msg, pid: str) -> None:
             current.status = "sending"
         current.save(update_fields=["provider_message_id", "status", "updated_at"])
         # A receipt can arrive before the send HTTP response gives us its ID.
-        from .handlers import _outgoing_api_message, _status
+        from .handlers import _outgoing_api_message, _status, dispatch
 
-        for event in InboundWebhook.objects.filter(
+        green_events = InboundWebhook.objects.filter(
             instance_id=current.conversation.instance_id,
             payload__idMessage=pid,
             type_webhook__in=["outgoingAPIMessageReceived", "outgoingMessageStatus"],
-        ).order_by("received_at"):
+        )
+        wazzup_events = InboundWebhook.objects.filter(
+            instance_id=current.conversation.instance_id,
+            payload__data__messageId=pid,
+            type_webhook__in=["wazzup.message", "wazzup.status"],
+        )
+        for event in (green_events | wazzup_events).order_by("received_at"):
+            if event.type_webhook.startswith("wazzup."):
+                dispatch(event)
+                continue
             if event.type_webhook == "outgoingMessageStatus":
                 _status(event.instance, event.payload)
             else:
@@ -245,7 +266,18 @@ def send_structured_task(self, message_id: int) -> None:
         return
     payload = msg.payload or {}
     try:
-        if payload.get("forward_provider_id"):
+        if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP:
+            if msg.type == "poll":
+                options = "\n".join(f"• {option}" for option in payload.get("poll_options", []))
+                text = f"{msg.text}\n{options}".strip()
+            else:
+                text = msg.text or "Контакт"
+            pid = client.send_message(
+                chat_id=msg.conversation.wa_chat_id,
+                message=text,
+                crm_message_id=str(msg.client_message_id),
+            )
+        elif payload.get("forward_provider_id"):
             pid = client.forward_message(
                 chat_id=msg.conversation.wa_chat_id,
                 source_chat=payload["forward_chat_id"],
@@ -262,12 +294,12 @@ def send_structured_task(self, message_id: int) -> None:
                 options=payload["poll_options"],
                 multiple=payload["multiple_answers"],
             )
-    except GreenApiError as exc:
+    except ProviderError as exc:
         return _handle_error(self, msg, exc)
     _finalize(msg, pid)
 
 
-def _handle_error(self, msg, exc: GreenApiError):
+def _handle_error(self, msg, exc):
     msg.payload = {
         **(msg.payload or {}),
         "send_error": "not_authorized"
@@ -299,12 +331,15 @@ def send_message_task(self, message_id: int) -> None:
     if not _ready_to_send(self, msg, client):
         return
     try:
-        pid = client.send_message(
-            chat_id=msg.conversation.wa_chat_id,
-            message=msg.text,
-            quoted_message_id=msg.quoted.provider_message_id if msg.quoted_id else None,
-        )
-    except GreenApiError as exc:
+        kwargs = {
+            "chat_id": msg.conversation.wa_chat_id,
+            "message": msg.text,
+            "quoted_message_id": msg.quoted.provider_message_id if msg.quoted_id else None,
+        }
+        if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP:
+            kwargs["crm_message_id"] = str(msg.client_message_id)
+        pid = client.send_message(**kwargs)
+    except ProviderError as exc:
         return _handle_error(self, msg, exc)
     _finalize(msg, pid)
 
@@ -318,13 +353,22 @@ def send_location_task(self, message_id: int) -> None:
         return
     p = msg.payload or {}
     try:
-        pid = client.send_location(
-            chat_id=msg.conversation.wa_chat_id,
-            latitude=float(p.get("latitude", 0)),
-            longitude=float(p.get("longitude", 0)),
-            name=p.get("location_name", ""),
-        )
-    except GreenApiError as exc:
+        if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP:
+            latitude, longitude = float(p.get("latitude", 0)), float(p.get("longitude", 0))
+            label = p.get("location_name") or "Геолокация"
+            pid = client.send_message(
+                chat_id=msg.conversation.wa_chat_id,
+                message=f"{label}: https://maps.google.com/?q={latitude},{longitude}",
+                crm_message_id=str(msg.client_message_id),
+            )
+        else:
+            pid = client.send_location(
+                chat_id=msg.conversation.wa_chat_id,
+                latitude=float(p.get("latitude", 0)),
+                longitude=float(p.get("longitude", 0)),
+                name=p.get("location_name", ""),
+            )
+    except ProviderError as exc:
         return _handle_error(self, msg, exc)
     _finalize(msg, pid)
 
@@ -338,8 +382,13 @@ def send_file_task(self, message_id: int, file_path: str) -> None:
         return
     p = msg.payload or {}
     file_name = p.get("file_name", "")
-    if msg.type == "voice" and Path(file_path).suffix.lower() != ".ogg":
-        converted = str(Path(file_path).with_suffix(".ogg"))
+    if msg.type == "voice":
+        # Browsers commonly record Opus inside WebM even when the uploaded file
+        # is named .ogg. WhatsApp recognises a push-to-talk message only when it
+        # receives a real Ogg/Opus stream, so always remux/transcode voice notes.
+        source = Path(file_path)
+        converted_path = source.with_name(f"{source.stem}_ptt.ogg")
+        converted = str(converted_path)
         try:
             subprocess.run(  # noqa: S603 — generated file paths, no shell
                 [
@@ -353,6 +402,10 @@ def send_file_task(self, message_id: int, file_path: str) -> None:
                     "libopus",
                     "-b:a",
                     "64k",
+                    "-application",
+                    "voip",
+                    "-f",
+                    "ogg",
                     converted,
                 ],
                 check=True,
@@ -361,17 +414,36 @@ def send_file_task(self, message_id: int, file_path: str) -> None:
             )
             file_path = converted
             file_name = "voice.ogg"
+            relative = converted_path.resolve().relative_to(Path(settings.MEDIA_ROOT).resolve())
+            msg.payload = {
+                **p,
+                "local_media_url": f"/media/{relative.as_posix()}",
+                "file_name": file_name,
+                "mime_type": "audio/ogg; codecs=opus",
+                "size_bytes": converted_path.stat().st_size,
+            }
+            msg.save(update_fields=["payload", "updated_at"])
+            p = msg.payload
         except (OSError, subprocess.SubprocessError):
             msg.status = "failed"
             msg.save(update_fields=["status", "updated_at"])
             return
     try:
-        pid = client.send_file_by_upload(
-            chat_id=msg.conversation.wa_chat_id,
-            file_path=file_path,
-            file_name=file_name,
-            caption=msg.text or "",
-        )
-    except GreenApiError as exc:
+        if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP:
+            from .media import build_wazzup_media_url
+
+            pid = client.send_file_by_url(
+                chat_id=msg.conversation.wa_chat_id,
+                content_uri=build_wazzup_media_url(msg),
+                crm_message_id=str(msg.client_message_id),
+            )
+        else:
+            pid = client.send_file_by_upload(
+                chat_id=msg.conversation.wa_chat_id,
+                file_path=file_path,
+                file_name=file_name,
+                caption=msg.text or "",
+            )
+    except ProviderError as exc:
         return _handle_error(self, msg, exc)
     _finalize(msg, pid)

@@ -30,6 +30,9 @@ services:
     volumes:
       - chat_media:/app/media
       - /var/spool/asterisk/monitor:/pbx-recordings:ro
+      - /var/spool/asterisk/outgoing:/pbx-outgoing
+      - /var/spool/asterisk/tmp:/pbx-tmp
+    group_add: ["996"]
     build: {context: ./backend, target: prod}
     restart: unless-stopped
     depends_on:

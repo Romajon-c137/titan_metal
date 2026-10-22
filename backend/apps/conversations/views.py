@@ -18,18 +18,40 @@ from .serializers import ConversationSerializer, MessageSerializer, SendMessageS
 
 
 class ConversationCallTargetView(APIView):
-    def get(self, request: Request, pk: int) -> Response:
+    def _conversation_phone(self, request: Request, pk: int) -> str:
         from .policy import visible_conversations
         from apps.core.errors import NotFound
         from apps.core.phones import normalize_phone
+
         conversation = visible_conversations(request.user).filter(pk=pk).first()
         if conversation is None:
             raise NotFound()
         if conversation.kind != "private" or not conversation.wa_chat_id.endswith("@c.us"):
             raise ValidationFailed({"conversation": [{"code": "not_callable", "message": "Звонок доступен только в личном чате клиента"}]})
-        phone = normalize_phone("+" + conversation.wa_chat_id.split("@")[0])
-        # Explicit exception: disclose only on a user-initiated PortSIP call, never in list metadata.
-        response = Response({"phone": phone})
+        return normalize_phone("+" + conversation.wa_chat_id.split("@")[0])
+
+    def get(self, request: Request, pk: int) -> Response:
+        phone = self._conversation_phone(request, pk)
+        callback = bool(request.user.pbx_extension.strip())
+        response = Response({
+            "mode": "pbx_callback" if callback else "zoiper",
+            "phone": "" if callback else phone,
+        })
+        response["Cache-Control"] = "no-store, private"
+        return response
+
+    def post(self, request: Request, pk: int) -> Response:
+        from apps.calls.click_to_call import enqueue_callback
+
+        extension = request.user.pbx_extension.strip()
+        if not extension:
+            return self.get(request, pk)
+        phone = self._conversation_phone(request, pk)
+        try:
+            call_id = enqueue_callback(extension=extension, phone=phone)
+        except (ValueError, RuntimeError) as exc:
+            raise ValidationFailed({"call": [{"code": "pbx_unavailable", "message": str(exc)}]}) from exc
+        response = Response({"mode": "pbx_callback", "status": "queued", "call_id": call_id}, status=202)
         response["Cache-Control"] = "no-store, private"
         return response
 

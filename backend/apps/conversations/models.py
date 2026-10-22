@@ -24,6 +24,7 @@ class Conversation(TimestampedModel):
         related_name="conversations",
     )
     title = models.CharField(max_length=120, blank=True)
+    avatar_url = models.TextField(blank=True, default="")
     last_message_at = models.DateTimeField(null=True, blank=True)
     last_message_preview = models.CharField(max_length=200, blank=True)
     unread_count = models.IntegerField(default=0)

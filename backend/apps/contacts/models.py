@@ -8,6 +8,7 @@ class Contact(TimestampedModel):
         "accounts.Organization", on_delete=models.PROTECT, related_name="contacts"
     )
     display_name = models.CharField(max_length=120)
+    avatar_url = models.TextField(blank=True, default="")
     note = models.TextField(blank=True)
     created_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

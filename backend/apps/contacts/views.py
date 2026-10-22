@@ -34,7 +34,6 @@ class ContactListView(APIView):
                 "has_more": False,
             }
         )
-
     @idempotent
     def post(self, request: Request) -> Response:
         payload = ContactCreateSerializer(data=request.data)
@@ -77,6 +76,11 @@ class WhatsAppCheckView(APIView):
             .first()
         )
         if instance is None:
+            return Response(
+                {"phone": phone, "status": "unknown", "exists_whatsapp": None}
+            )
+        if instance.provider != WhatsAppInstance.GREEN_API:
+            # Wazzup does not expose a synchronous WhatsApp-number lookup.
             return Response(
                 {"phone": phone, "status": "unknown", "exists_whatsapp": None}
             )

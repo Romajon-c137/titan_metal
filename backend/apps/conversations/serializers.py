@@ -36,6 +36,7 @@ class ConversationSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "title",
+            "avatar_url",
             "wa_chat_id",
             "last_message_at",
             "last_message_preview",

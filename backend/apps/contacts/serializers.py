@@ -34,7 +34,7 @@ class ContactSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Contact
-        fields = ("id", "display_name", "note", "phones", "conversation_id", "created_at")
+        fields = ("id", "display_name", "avatar_url", "note", "phones", "conversation_id", "created_at")
 
 
 class ContactCreateSerializer(serializers.Serializer):

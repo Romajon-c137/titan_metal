@@ -75,7 +75,7 @@ class EmployeeAccessTests(TestCase):
 
         self.assertFalse(visible_orders(self.employee).filter(pk=self.order.id).exists())
         self.assertTrue(visible_orders(street_employee).filter(pk=self.order.id).exists())
-        with self.assertRaises(NotFound):
+        with self.assertRaises(Forbidden):
             services.take_order(actor=self.employee, order_id=self.order.id)
 
     def test_admin_can_assign_only_an_employee_from_the_order_group(self):
@@ -295,18 +295,45 @@ class CompletionWorkflowTests(TestCase):
         client = APIClient()
         client.force_authenticate(self.employee)
         url = f"/api/v1/conversations/{self.chat.id}/call-target"
-        response = client.get(url)
+        response = client.get(url, secure=True)
         self.assertEqual(response.status_code, 200, str(response.data))
+        self.assertEqual(response.data["mode"], "zoiper")
         self.assertEqual(response.data["phone"], self.phone)
         self.assertEqual(response["Cache-Control"], "no-store, private")
         self.order.status = "review"
         self.order.save()
-        self.assertEqual(client.get(url).status_code, 404)
+        self.assertEqual(client.get(url, secure=True).status_code, 404)
         client.force_authenticate(self.admin)
-        self.assertEqual(client.get(url).status_code, 200)
+        self.assertEqual(client.get(url, secure=True).status_code, 200)
         self.chat.kind = "group"
         self.chat.save()
-        self.assertEqual(client.get(url).status_code, 422)
+        self.assertEqual(client.get(url, secure=True).status_code, 422)
+
+    def test_employee_with_extension_uses_masked_pbx_callback(self):
+        import tempfile
+        from pathlib import Path
+        from django.test import override_settings
+        from rest_framework.test import APIClient
+
+        self.employee.pbx_extension = "202"
+        self.employee.save(update_fields=["pbx_extension"])
+        client = APIClient()
+        client.force_authenticate(self.employee)
+        url = f"/api/v1/conversations/{self.chat.id}/call-target"
+        with tempfile.TemporaryDirectory() as directory:
+            outgoing = Path(directory, "outgoing")
+            temporary = Path(directory, "tmp")
+            outgoing.mkdir()
+            temporary.mkdir()
+            with override_settings(PBX_OUTGOING_SPOOL=outgoing, PBX_TMP_SPOOL=temporary):
+                plan = client.get(url, secure=True)
+                self.assertEqual(plan.data, {"mode": "pbx_callback", "phone": ""})
+                response = client.post(url, {}, format="json", secure=True)
+                self.assertEqual(response.status_code, 202, str(response.data))
+                call_file = next(outgoing.iterdir()).read_text()
+        self.assertIn("Channel: PJSIP/202", call_file)
+        self.assertIn("CallerID: CRM Client <600>", call_file)
+        self.assertIn("Extension: 996700000099", call_file)
 
     def test_employee_submits_report_and_admin_sets_final_amount(self):
         from .request_selectors import pending_count
@@ -360,6 +387,7 @@ class CompletionWorkflowTests(TestCase):
         client.force_authenticate(self.employee)
         for path in [
             f"/api/v1/orders/{self.order.id}",
+            f"/api/v1/contacts/{self.contact.id}",
             "/api/v1/conversations",
             f"/api/v1/conversations/{self.chat.id}/messages",
         ]:

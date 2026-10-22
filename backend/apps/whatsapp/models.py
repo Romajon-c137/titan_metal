@@ -7,8 +7,14 @@ from django.db import models
 
 
 class WhatsAppInstance(models.Model):
+    GREEN_API = "green_api"
+    WAZZUP = "wazzup"
+    PROVIDER_CHOICES = ((GREEN_API, "Green API"), (WAZZUP, "Wazzup"))
+
     organization = models.ForeignKey("accounts.Organization", on_delete=models.CASCADE, related_name="whatsapp_instances")
     id_instance = models.CharField(max_length=32, unique=True)
+    provider = models.CharField(max_length=16, choices=PROVIDER_CHOICES, default=GREEN_API)
+    wazzup_channel_id = models.UUIDField(null=True, blank=True, unique=True)
     api_url = models.CharField(max_length=200)
     media_url = models.CharField(max_length=200, blank=True)
     webhook_slug = models.UUIDField(default=uuid.uuid4, unique=True)
