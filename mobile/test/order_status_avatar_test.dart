@@ -27,9 +27,14 @@ void main() {
       ]))));
       final avatar = find.byType(OrderStatusAvatar);
       expect(tester.getSize(avatar), const Size(54, 54));
-      final container = tester.widget<Container>(
-          find.descendant(of: avatar, matching: find.byType(Container)).first);
-      final border = (container.decoration! as BoxDecoration).border as Border?;
+      final boxes =
+          find.descendant(of: avatar, matching: find.byType(DecoratedBox));
+      final borders = tester
+          .widgetList<DecoratedBox>(boxes)
+          .where((box) => box.decoration is BoxDecoration)
+          .map((box) => (box.decoration as BoxDecoration).border)
+          .whereType<Border>();
+      final border = borders.isEmpty ? null : borders.first;
       expect(border?.top.color, entry.value);
       expect(find.text('Клиент'), findsOneWidget);
       expect(tester.takeException(), isNull);

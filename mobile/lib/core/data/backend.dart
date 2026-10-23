@@ -124,7 +124,8 @@ abstract class Backend {
 
   // ---- chats
   Future<List<Conversation>> conversations();
-  Future<String> chatCallTarget(int conversationId);
+  Future<ChatCallPlan> chatCallTarget(int conversationId);
+  Future<void> startChatCall(int conversationId);
   Future<ChatMessage?> latestChatLocation(int conversationId);
   Future<List<ChatMessage>> messagesFor(int conversationId);
   Future<ChatMessage> sendMessage(

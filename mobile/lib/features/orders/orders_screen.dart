@@ -188,17 +188,24 @@ class OrderCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text('Заказ #${order.number}', style: text.labelMedium),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      'Заказ #${order.number} · ${order.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleMedium,
+                    ),
+                  ),
                   if (order.isExtra == true)
-                    const StatusBadge(
-                        label: 'Дополнительный',
-                        tone: BadgeTone.warning,
-                        dense: true),
+                    const Padding(
+                      padding: EdgeInsets.only(left: 8),
+                      child: StatusBadge(
+                          label: 'Дополнительный',
+                          tone: BadgeTone.warning,
+                          dense: true),
+                    ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Text(order.title, style: text.titleMedium),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,

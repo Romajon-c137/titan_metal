@@ -118,11 +118,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('staff list shows blue group badges instead of access labels',
+  testWidgets('staff list shows roles without internal work groups',
       (tester) async {
     await open(tester, const AdminListScreen(kind: 'team'));
     expect(find.text('Администратор'), findsWidgets);
-    expect(find.text('Мастера Цеха'), findsOneWidget);
+    expect(find.text('Сотрудник'), findsOneWidget);
+    expect(find.text('Мастера Цеха'), findsNothing);
     expect(find.textContaining('Доступ открыт'), findsNothing);
     expect(find.textContaining('Доступ отключён'), findsNothing);
     expect(tester.takeException(), isNull);

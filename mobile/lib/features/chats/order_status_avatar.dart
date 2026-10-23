@@ -7,11 +7,13 @@ class OrderStatusAvatar extends StatelessWidget {
       required this.status,
       required this.radius,
       required this.backgroundColor,
-      required this.child});
+      required this.child,
+      this.backgroundImage});
   final OrderStatus? status;
   final double radius;
   final Color backgroundColor;
   final Widget child;
+  final ImageProvider? backgroundImage;
   @override
   Widget build(BuildContext context) {
     final color = switch (status) {
@@ -23,17 +25,21 @@ class OrderStatusAvatar extends StatelessWidget {
     };
     return Semantics(
         label: color == null ? null : 'Последний заказ: ${status!.label}',
-        child: Container(
+        child: SizedBox(
             width: radius * 2,
             height: radius * 2,
-            padding: EdgeInsets.all(color == null ? 0 : 5),
-            decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border:
-                    color == null ? null : Border.all(color: color, width: 3)),
-            child: CircleAvatar(
-                radius: color == null ? radius : radius - 5,
-                backgroundColor: backgroundColor,
-                child: child)));
+            child: Stack(fit: StackFit.expand, children: [
+              CircleAvatar(
+                  radius: radius,
+                  backgroundColor: backgroundColor,
+                  backgroundImage: backgroundImage,
+                  child: backgroundImage == null ? child : null),
+              if (color != null)
+                IgnorePointer(
+                    child: DecoratedBox(
+                        decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: color, width: 1.5)))),
+            ])));
   }
 }

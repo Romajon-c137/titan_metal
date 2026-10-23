@@ -2,37 +2,32 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/data/backend_provider.dart';
-import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
-import '../../core/session/session_controller.dart';
-import 'chat_section_switcher.dart';
+import 'chat_screen.dart';
 import 'order_status_avatar.dart';
 
 class ChatsScreen extends ConsumerStatefulWidget {
-  const ChatsScreen({super.key});
+  const ChatsScreen({super.key, this.conversationId});
+  final int? conversationId;
   @override
-  ConsumerState<ChatsScreen> createState() => _S();
+  ConsumerState<ChatsScreen> createState() => _ChatsState();
 }
 
-class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
-  Timer? _refresh;
-  bool _loading = false;
-  bool _active = true;
-  String _msg = 'Загрузка...';
-  List<Conversation> _list = const [];
-  String _query = '';
-  bool _searchVisible = false;
-  final _searchController = TextEditingController();
-
+class _ChatsState extends ConsumerState<ChatsScreen>
+    with WidgetsBindingObserver {
+  List<Conversation> _chats = [];
+  Timer? _timer;
+  bool _loading = false, _active = true;
+  String _query = '', _error = '';
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    _refresh = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_active && ModalRoute.of(context)?.isCurrent != false) _load();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_active) _load();
     });
   }
 
@@ -44,8 +39,7 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _refresh?.cancel();
-    _searchController.dispose();
+    _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -54,222 +48,215 @@ class _S extends ConsumerState<ChatsScreen> with WidgetsBindingObserver {
     if (_loading) return;
     _loading = true;
     try {
-      final r = await ref.read(backendProvider).conversations();
-      if (!mounted) return;
-      setState(() {
-        _list = r;
-        _msg = r.isEmpty ? 'Нет чатов' : '';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _msg = e is Problem
-          ? e.userMessage
-          : 'Не удалось загрузить чаты. Повторите попытку.');
+      final chats = await ref.read(backendProvider).conversations();
+      if (mounted)
+        setState(() {
+          _chats = chats;
+          _error = '';
+        });
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Не удалось загрузить чаты');
     } finally {
       _loading = false;
     }
   }
 
-  String _hhmm(DateTime d) {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final day = DateUtils.dateOnly(d);
-    if (day == today.subtract(const Duration(days: 1))) return 'Вчера';
-    if (day != today)
-      return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}';
-    final h = d.hour.toString().padLeft(2, '0');
-    final m = d.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+  String _preview(String value) {
+    const types = {
+      'image': 'Изображение',
+      'voice': 'Голосовое сообщение',
+      'audio': 'Голосовое сообщение',
+      'document': 'Документ',
+      'video': 'Видео'
+    };
+    for (final entry in types.entries) {
+      if (value.startsWith('[${entry.key}]')) return entry.value;
+    }
+    return value.isEmpty ? 'Начать переписку' : value;
+  }
+
+  String _time(DateTime? date) {
+    if (date == null) return '';
+    final d = date.toLocal();
+    if (DateUtils.isSameDay(d, DateTime.now()))
+      return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final isAdmin = ref.watch(sessionControllerProvider).isAdmin;
-    final filtered = _list
+    final wide = MediaQuery.sizeOf(context).width >= 850;
+    final theme = ThemeData.light().copyWith(
+      scaffoldBackgroundColor: Colors.white,
+      colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xff4caf50), surface: Colors.white),
+      appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.white,
+          foregroundColor: Color(0xff444444),
+          elevation: 0,
+          surfaceTintColor: Colors.transparent),
+      dividerColor: const Color(0xffeeeeee),
+    );
+    final list = _chats
         .where((c) => '${c.title} ${c.phone} ${c.lastMessagePreview}'
             .toLowerCase()
             .contains(_query.toLowerCase()))
         .toList();
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      appBar: AppBar(
-          toolbarHeight: 0,
-          automaticallyImplyLeading: false,
-          bottom: PreferredSize(
-              preferredSize: Size.fromHeight(
-                  (isAdmin ? 76 : 60) + (_searchVisible ? 64 : 0)),
-              child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Column(children: [
-                    Row(children: [
-                      if (isAdmin)
-                        const Expanded(
-                            child: ChatSectionSwitcher(
-                                callsSelected: false, padding: EdgeInsets.zero))
-                      else
-                        const Spacer(),
-                      const SizedBox(width: 8),
-                      IconButton.filledTonal(
-                        tooltip: _searchVisible ? 'Закрыть поиск' : 'Поиск',
-                        onPressed: () {
-                          setState(() {
-                            _searchVisible = !_searchVisible;
-                            if (!_searchVisible) {
-                              _searchController.clear();
-                              _query = '';
-                              FocusScope.of(context).unfocus();
-                            }
-                          });
-                        },
-                        icon: Icon(_searchVisible ? Icons.close : Icons.search),
-                        style: IconButton.styleFrom(
-                          foregroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          backgroundColor: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withOpacity(0.10),
-                          minimumSize: const Size(44, 44),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                    ]),
-                    if (_searchVisible) ...[
-                      const SizedBox(height: 8),
-                      TextField(
-                          controller: _searchController,
-                          autofocus: true,
-                          decoration: const InputDecoration(
-                              hintText: 'Имя, телефон или сообщение',
-                              prefixIcon: Icon(Icons.search)),
-                          onChanged: (v) => setState(() => _query = v)),
-                    ],
-                  ])))),
-      body: Column(children: [
-        Expanded(
-            child: RefreshIndicator(
-          onRefresh: _load,
-          child: filtered.isEmpty
-              ? ListView(children: [
-                  Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Center(
-                          child:
-                              Text(_list.isEmpty ? _msg : 'Ничего не найдено')))
-                ])
-              : ListView.separated(
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, __) =>
-                      const Divider(height: 1, indent: 86, endIndent: 16),
-                  itemBuilder: (_, i) {
-                    final c = filtered[i];
-                    final initial = c.title.isNotEmpty
-                        ? c.title.characters.first.toUpperCase()
-                        : '?';
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 10),
-                      horizontalTitleGap: 14,
-                      leading: OrderStatusAvatar(
-                        status: c.latestOrderStatus,
-                        radius: 27,
-                        backgroundColor: const Color(0xFFE0EFFE),
-                        child: c.isGroup
-                            ? const Icon(Icons.group_rounded)
-                            : Text(initial,
-                                style: const TextStyle(
-                                    color: Color(0xFF1D75DD),
-                                    fontWeight: FontWeight.w800)),
-                      ),
-                      title: Text(c.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontWeight: c.unreadCount > 0
-                                  ? FontWeight.w800
-                                  : FontWeight.w700,
-                              fontSize: 16)),
-                      subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 5),
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (c.phone.isNotEmpty && c.title != c.phone)
-                                  Text(c.phone,
-                                      style: const TextStyle(
-                                          fontSize: 11,
-                                          color: Color(0xff718096))),
-                                Text(_preview(c.lastMessagePreview),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 13,
-                                        color: c.unreadCount > 0
-                                            ? Theme.of(context)
-                                                .colorScheme
-                                                .onSurface
-                                            : const Color(0xff718096))),
-                              ])),
-                      trailing: SizedBox(
-                        width: 56,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (c.lastMessageAt != null)
-                              Text(_hhmm(c.lastMessageAt!.toLocal()),
-                                  style: const TextStyle(
-                                      color: Color(0xFF6F7A94),
-                                      fontSize: 11,
-                                      height: 1)),
-                            if (c.unreadCount > 0) ...[
-                              const SizedBox(height: 2),
-                              Container(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 2),
-                                decoration: const BoxDecoration(
-                                    color: Color(0xFF1D75DD),
-                                    shape: BoxShape.circle),
-                                constraints: const BoxConstraints.tightFor(
-                                    width: 20, height: 20),
-                                alignment: Alignment.center,
-                                child: Text(
-                                    c.unreadCount > 99
-                                        ? '99+'
-                                        : '${c.unreadCount}',
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w800)),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      onTap: () async {
-                        await context.push('/chats/${c.id}');
-                        if (mounted) _load();
+    final sidebar = Column(children: [
+      Container(
+          height: 64,
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: Color(0xffdddddd)))),
+          child: Row(children: [
+            const Expanded(
+                child: Text('WhatsApp',
+                    style: TextStyle(fontSize: 20, color: Color(0xff333333)))),
+            IconButton(
+                tooltip: 'Звонки',
+                onPressed: () => context.go('/calls'),
+                icon:
+                    const Icon(Icons.phone_outlined, color: Color(0xff1d75dd))),
+          ])),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(12, 18, 8, 18),
+          child: Row(children: [
+            Expanded(
+                child: TextField(
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: InputDecoration(
+                        hintText: 'Поиск',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.all(12),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(4),
+                            borderSide:
+                                const BorderSide(color: Color(0xffdddddd)))))),
+            IconButton(
+                tooltip: 'Контакты',
+                onPressed: () => context.push('/more/contacts'),
+                icon: const Icon(Icons.add, color: Colors.grey)),
+          ])),
+      Expanded(
+          child: RefreshIndicator(
+              onRefresh: _load,
+              child: list.isEmpty
+                  ? ListView(children: [
+                      Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Text(_error.isNotEmpty
+                              ? _error
+                              : _loading
+                                  ? 'Загрузка…'
+                                  : 'Нет чатов'))
+                    ])
+                  : ListView.separated(
+                      itemCount: list.length,
+                      separatorBuilder: (_, __) =>
+                          const Divider(height: 1, indent: 74),
+                      itemBuilder: (_, i) {
+                        final c = list[i];
+                        return Material(
+                            color: widget.conversationId == c.id
+                                ? const Color(0xffeeeeee)
+                                : Colors.white,
+                            child: InkWell(
+                              onTap: () => wide
+                                  ? context.go('/chats/${c.id}')
+                                  : context.push('/chats/${c.id}'),
+                              child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 16),
+                                  child: Row(children: [
+                                    OrderStatusAvatar(
+                                        radius: 25,
+                                        status: c.latestOrderStatus,
+                                        backgroundColor:
+                                            const Color(0xffe0e0e0),
+                                        backgroundImage: c.avatarUrl.isNotEmpty
+                                            ? CachedNetworkImageProvider(
+                                                c.avatarUrl)
+                                            : null,
+                                        child: Icon(
+                                            c.isGroup
+                                                ? Icons.group
+                                                : Icons.person,
+                                            color: Colors.white,
+                                            size: 34)),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                          Text(c.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 16,
+                                                  color: Color(0xff333333))),
+                                          const SizedBox(height: 7),
+                                          Text(_preview(c.lastMessagePreview),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 14,
+                                                  color: Color(0xff888888)))
+                                        ])),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(_time(c.lastMessageAt),
+                                              style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.grey)),
+                                          const SizedBox(height: 8),
+                                          if (c.unreadCount > 0)
+                                            Container(
+                                                padding:
+                                                    const EdgeInsets.all(5),
+                                                decoration: const BoxDecoration(
+                                                    color: Color(0xfff44336),
+                                                    shape: BoxShape.circle),
+                                                child: Text('${c.unreadCount}',
+                                                    style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 11)))
+                                        ]),
+                                  ])),
+                            ));
                       },
-                    );
-                  },
-                ),
-        )),
-      ]),
-    );
-  }
-
-  String _preview(String value) {
-    const labels = {
-      '[image]': 'Фото',
-      '[video]': 'Видео',
-      '[voice]': 'Голосовое сообщение',
-      '[audio]': 'Аудио',
-      '[document]': 'Документ',
-      '[location]': 'Геопозиция',
-      '[contact]': 'Контакт',
-      '[poll]': 'Опрос'
-    };
-    return labels[value] ?? (value.isEmpty ? 'Начать переписку' : value);
+                    ))),
+    ]);
+    return Theme(
+        data: theme,
+        child: Scaffold(
+            body: SafeArea(
+                child: wide
+                    ? Row(children: [
+                        SizedBox(
+                            width: (MediaQuery.sizeOf(context).width * .24)
+                                .clamp(300.0, 390.0),
+                            child: sidebar),
+                        const VerticalDivider(
+                            width: 1, color: Color(0xffdddddd)),
+                        Expanded(
+                            child: widget.conversationId == null
+                                ? const Center(
+                                    child: Text('Выберите чат',
+                                        style: TextStyle(
+                                            color: Colors.grey, fontSize: 18)))
+                                : ChatScreen(
+                                    key: ValueKey(widget.conversationId),
+                                    conversationId: widget.conversationId!)),
+                      ])
+                    : widget.conversationId == null
+                        ? sidebar
+                        : ChatScreen(
+                            key: ValueKey(widget.conversationId),
+                            conversationId: widget.conversationId!))));
   }
 }

@@ -265,11 +265,13 @@ class Contact {
     required this.phones,
     required this.createdAt,
     this.note = '',
+    this.avatarUrl = '',
     this.conversationId,
   });
   final int id;
   final String displayName;
   final String note;
+  final String avatarUrl;
   final List<ContactPhone> phones;
   final DateTime createdAt;
   final int? conversationId;
@@ -284,6 +286,7 @@ class Contact {
         id: (j['id'] as num).toInt(),
         displayName: j['display_name'] as String,
         note: j['note'] as String? ?? '',
+        avatarUrl: j['avatar_url'] as String? ?? '',
         phones: ((j['phones'] as List?) ?? const [])
             .cast<Map<String, dynamic>>()
             .map(ContactPhone.fromJson)
@@ -560,6 +563,13 @@ class OrderRequest {
 
 // ---------- Chats (упрощённо, ещё не в контракте) ----------
 
+class ChatCallPlan {
+  const ChatCallPlan({required this.mode, required this.phone});
+  final String mode;
+  final String phone;
+  bool get usesPbxCallback => mode == 'pbx_callback';
+}
+
 class Conversation {
   const Conversation({
     required this.id,
@@ -571,6 +581,7 @@ class Conversation {
     this.phone = '',
     this.isGroup = false,
     this.connectionState = '',
+    this.avatarUrl = '',
     this.latestOrderStatus,
   });
   final int id;
@@ -582,6 +593,7 @@ class Conversation {
   final String phone;
   final bool isGroup;
   final String connectionState;
+  final String avatarUrl;
   final OrderStatus? latestOrderStatus;
 }
 

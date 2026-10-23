@@ -10,7 +10,6 @@ import '../features/auth/login_screen.dart';
 import '../features/administration/administration_screen.dart';
 import '../features/auth/otp_screen.dart';
 import '../features/auth/set_password_screen.dart';
-import '../features/chats/chat_screen.dart';
 import '../features/chats/chats_screen.dart';
 import '../features/calls/calls_screen.dart';
 import '../features/contacts/contacts_screen.dart';
@@ -159,7 +158,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   path: ':id',
                   pageBuilder: (_, s) => NoTransitionPage(
                       key: s.pageKey,
-                      child: ChatScreen(
+                      child: ChatsScreen(
                           conversationId: int.parse(s.pathParameters['id']!)))),
             ],
           ),
@@ -322,7 +321,9 @@ class _MainShellState extends ConsumerState<_MainShell>
 
     return Scaffold(
       body: child,
-      bottomNavigationBar: location.startsWith('${AppRoutes.chats}/') ||
+      bottomNavigationBar: (location.startsWith(AppRoutes.chats) &&
+                  MediaQuery.sizeOf(context).width >= 850) ||
+              location.startsWith('${AppRoutes.chats}/') ||
               location == AppRoutes.createOrder
           ? null
           : SafeArea(

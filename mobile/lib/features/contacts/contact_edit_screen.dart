@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../app/router.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
+import '../../design_system/widgets/photo_viewer.dart';
 
 class ContactEditScreen extends ConsumerStatefulWidget {
   const ContactEditScreen({super.key, required this.contactId});
@@ -86,6 +88,48 @@ class _ContactEditScreenState extends ConsumerState<ContactEditScreen> {
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            Center(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(64),
+                                onTap: contact.avatarUrl.isEmpty
+                                    ? null
+                                    : () => PhotoViewer.open(
+                                        context, [contact.avatarUrl]),
+                                child: Stack(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 58,
+                                      backgroundColor: const Color(0xffe0effe),
+                                      backgroundImage:
+                                          contact.avatarUrl.isNotEmpty
+                                              ? CachedNetworkImageProvider(
+                                                  contact.avatarUrl)
+                                              : null,
+                                      child: contact.avatarUrl.isEmpty
+                                          ? const Icon(Icons.person,
+                                              size: 64,
+                                              color: Color(0xff1d75dd))
+                                          : null,
+                                    ),
+                                    if (contact.avatarUrl.isNotEmpty)
+                                      Positioned(
+                                        right: 2,
+                                        bottom: 2,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(7),
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xff1d75dd),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.zoom_in,
+                                              size: 18, color: Colors.white),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 20),
                             TextFormField(
                                 controller: _name,
                                 textCapitalization: TextCapitalization.words,

@@ -633,10 +633,20 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<String> chatCallTarget(int conversationId) => _run(
+  Future<ChatCallPlan> chatCallTarget(int conversationId) => _run(
         () => _dio
             .get<dynamic>('/api/v1/conversations/$conversationId/call-target'),
-        (data) => data['phone'] as String,
+        (data) => ChatCallPlan(
+          mode: data['mode'] as String? ?? 'zoiper',
+          phone: data['phone'] as String? ?? '',
+        ),
+      );
+
+  @override
+  Future<void> startChatCall(int conversationId) => _run(
+        () => _dio
+            .post<dynamic>('/api/v1/conversations/$conversationId/call-target'),
+        (_) {},
       );
 
   @override
@@ -662,6 +672,7 @@ class HttpBackend implements Backend {
           : '+${(j['wa_chat_id'] as String? ?? '').split('@').first}',
       isGroup: j['kind'] == 'group',
       connectionState: j['connection_state'] as String? ?? '',
+      avatarUrl: j['avatar_url'] as String? ?? '',
       latestOrderStatus: OrderStatus.values
           .where((s) => s.wire == j['latest_order_status'])
           .firstOrNull,
@@ -732,6 +743,35 @@ class HttpBackend implements Backend {
         'file': await MultipartFile.fromFile(filePath,
             contentType: MediaType.parse(
                 lookupMimeType(filePath) ?? 'application/octet-stream')),
+        if (caption.isNotEmpty) 'caption': caption,
+        if (voice) 'voice': 'true',
+      });
+      final r = await _dio.post<dynamic>(
+        '/api/v1/conversations/$conversationId/messages',
+        data: form,
+        options: Options(
+            headers: {'Idempotency-Key': _uuid.v4()},
+            contentType: 'multipart/form-data'),
+      );
+      _emit();
+      return _msgFromJson(r.data as Map<String, dynamic>);
+    } on DioException catch (e) {
+      throw _asProblem(e);
+    }
+  }
+
+  /// Отправка файла из памяти (в браузере запись возвращается как Blob).
+  Future<ChatMessage> sendFileBytes(
+      {required int conversationId,
+      required Uint8List bytes,
+      required String fileName,
+      required String contentType,
+      String caption = '',
+      bool voice = false}) async {
+    try {
+      final form = FormData.fromMap({
+        'file': MultipartFile.fromBytes(bytes,
+            filename: fileName, contentType: MediaType.parse(contentType)),
         if (caption.isNotEmpty) 'caption': caption,
         if (voice) 'voice': 'true',
       });

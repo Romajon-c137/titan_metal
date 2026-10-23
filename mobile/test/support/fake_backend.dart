@@ -29,7 +29,11 @@ class FakeBackend implements Backend {
           phone: phone, availability: WhatsAppAvailability.available);
 
   @override
-  Future<String> chatCallTarget(int conversationId) async =>
+  Future<ChatCallPlan> chatCallTarget(int conversationId) async =>
+      throw UnsupportedError('Use call test fixture');
+
+  @override
+  Future<void> startChatCall(int conversationId) async =>
       throw UnsupportedError('Use call test fixture');
 
   @override

@@ -9,10 +9,8 @@ import 'package:intl/intl.dart';
 import '../../app/router.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/errors/problem.dart';
-import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/widgets/loader.dart';
-import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/phone_field.dart';
 import '../../design_system/widgets/status_badge.dart';
 
@@ -281,8 +279,6 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                 final name =
                                     (item[team ? 'full_name' : 'name'] ?? '')
                                         as String;
-                                final masterGroup = MasterGroupX.parse(
-                                    item['work_group'] as String?);
                                 return Card(
                                     margin: const EdgeInsets.only(bottom: 12),
                                     child: ListTile(
@@ -310,8 +306,9 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                                         tone: BadgeTone.primary,
                                                         dense: true)
                                                   else
-                                                    MasterGroupBadge(
-                                                        group: masterGroup,
+                                                    const StatusBadge(
+                                                        label: 'Сотрудник',
+                                                        tone: BadgeTone.neutral,
                                                         dense: true),
                                                 ],
                                               )
@@ -719,33 +716,6 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
                                                 : (v) =>
                                                     setState(() => _role = v!)),
                                         const SizedBox(height: 12),
-                                        if (_role == 'employee') ...[
-                                          DropdownButtonFormField<String>(
-                                              value: _workGroup,
-                                              isExpanded: true,
-                                              decoration: const InputDecoration(
-                                                  labelText:
-                                                      'Группа мастеров *'),
-                                              items: const [
-                                                DropdownMenuItem(
-                                                    value: 'primary',
-                                                    child: Text(
-                                                        'Основные мастера')),
-                                                DropdownMenuItem(
-                                                    value: 'street',
-                                                    child:
-                                                        Text('Уличный мастер')),
-                                                DropdownMenuItem(
-                                                    value: 'workshop',
-                                                    child:
-                                                        Text('Мастера Цеха')),
-                                              ],
-                                              onChanged: _busy
-                                                  ? null
-                                                  : (value) => setState(() =>
-                                                      _workGroup = value!)),
-                                          const SizedBox(height: 12),
-                                        ],
                                         SwitchListTile.adaptive(
                                             contentPadding: EdgeInsets.zero,
                                             title: const Text('Доступ открыт'),

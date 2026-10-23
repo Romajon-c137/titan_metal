@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
-import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 
@@ -22,9 +21,7 @@ class MoreScreen extends ConsumerWidget {
           _ProfileCard(
               name: me?.fullName ?? '',
               phone: me?.phone ?? '',
-              role: session.isAdmin
-                  ? 'Администратор'
-                  : 'Сотрудник · ${me?.workGroup.label ?? MasterGroup.primary.label}'),
+              role: session.isAdmin ? 'Администратор' : 'Сотрудник'),
           const SizedBox(height: AppSpacing.m),
           if (session.isAdmin)
             ListTile(

@@ -116,7 +116,7 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
 
   @override
   Widget build(BuildContext context) => SizedBox(
-      width: 240,
+      width: MediaQuery.sizeOf(context).width >= 850 ? 340 : 220,
       child: Row(children: [
         IconButton(
             tooltip: _playing ? 'Пауза' : 'Слушать голосовое',
@@ -124,23 +124,32 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
             icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
             onPressed: _busy ? null : _toggle),
         Expanded(
-            child: Slider(
-          value: _position.inMilliseconds
-              .toDouble()
-              .clamp(0, _duration.inMilliseconds.toDouble()),
-          max: _duration.inMilliseconds > 0
-              ? _duration.inMilliseconds.toDouble()
-              : 1,
-          onChanged: _duration == Duration.zero
-              ? null
-              : (value) async {
-                  setState(
-                      () => _position = Duration(milliseconds: value.round()));
-                  await _player.seek(_position);
-                },
-        )),
+            child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: const Color(0xff1d75dd),
+                  inactiveTrackColor: const Color(0xffc9def7),
+                  thumbColor: const Color(0xff1d75dd),
+                  trackHeight: 2,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6),
+                ),
+                child: Slider(
+                  value: _position.inMilliseconds
+                      .toDouble()
+                      .clamp(0, _duration.inMilliseconds.toDouble()),
+                  max: _duration.inMilliseconds > 0
+                      ? _duration.inMilliseconds.toDouble()
+                      : 1,
+                  onChanged: _duration == Duration.zero
+                      ? null
+                      : (value) async {
+                          setState(() => _position =
+                              Duration(milliseconds: value.round()));
+                          await _player.seek(_position);
+                        },
+                ))),
         Text(
-            '${_position.inMinutes}:${(_position.inSeconds % 60).toString().padLeft(2, '0')}',
+            '${(_playing ? _position : _duration).inMinutes.toString().padLeft(2, '0')}:${((_playing ? _position : _duration).inSeconds % 60).toString().padLeft(2, '0')}',
             style: TextStyle(color: widget.color, fontSize: 11)),
       ]));
 }

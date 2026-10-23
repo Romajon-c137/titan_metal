@@ -1,6 +1,6 @@
-import 'order_status_avatar.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
@@ -22,7 +22,6 @@ import '../../core/data/backend_provider.dart';
 import '../../core/session/session_controller.dart';
 import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
-import '../../core/platform/portsip.dart';
 import '../../core/errors/problem.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
@@ -45,13 +44,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   bool _loadingMessages = false;
   final _recorder = AudioRecorder();
   Timer? _poll, _clock;
-  bool _recording = false, _searching = false;
+  bool _recording = false;
   bool _stoppingVoice = false, _appActive = true;
   int _seconds = 0;
-  String _title = 'Чат', _query = '';
+  String _title = 'Чат';
   String _phone = '';
+  String _dialPhone = '';
+  String _callMode = '';
+  String _avatarUrl = '';
   String _connectionState = '';
-  OrderStatus? _latestOrderStatus;
   int _pollCount = 0;
   int? _lastMessageId;
   bool _showNewMessages = false;
@@ -78,6 +79,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ++_pollCount % 12 == 0) _loadTitle();
     });
     _loadTitle();
+    _loadDialTarget();
+  }
+
+  Future<void> _loadDialTarget() async {
+    try {
+      final plan =
+          await ref.read(backendProvider).chatCallTarget(widget.conversationId);
+      if (mounted) {
+        setState(() {
+          _callMode = plan.mode;
+          _dialPhone = plan.phone.replaceAll(RegExp(r'[^0-9+]'), '');
+        });
+      }
+    } catch (_) {
+      // Повторим по нажатию, если номер ещё не успел загрузиться.
+    }
   }
 
   void _loadTitle() {
@@ -89,7 +106,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             _isGroup = c.isGroup;
             _phone = c.phone;
             _connectionState = c.connectionState;
-            _latestOrderStatus = c.latestOrderStatus;
+            _avatarUrl = c.avatarUrl;
           });
       }
     }).catchError((Object _) {});
@@ -97,34 +114,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _callClient() async {
     if (_callBusy) return;
+    if (_callMode.isEmpty) {
+      _notice('Номер ещё загружается. Нажмите кнопку ещё раз.');
+      _loadDialTarget();
+      return;
+    }
     setState(() => _callBusy = true);
     try {
-      if (!await PortSip.isInstalled()) {
-        throw PlatformException(
-            code: 'not_installed',
-            message:
-                'Установите PortSIP Softphone и войдите в свой SIP-аккаунт');
+      if (_callMode == 'pbx_callback') {
+        await ref.read(backendProvider).startChatCall(widget.conversationId);
+        if (mounted) {
+          _notice(
+              'Zoiper сейчас позвонит. Ответьте для соединения с клиентом.');
+        }
+        return;
       }
-      final phone =
-          await ref.read(backendProvider).chatCallTarget(widget.conversationId);
-      if (mounted) await PortSip.dial(phone);
+      if (_dialPhone.isEmpty) throw StateError('phone_not_available');
+      final opened = await launchUrl(
+        Uri(scheme: 'zoiper', path: _dialPhone),
+        mode: kIsWeb
+            ? LaunchMode.platformDefault
+            : LaunchMode.externalApplication,
+        webOnlyWindowName: kIsWeb ? '_top' : null,
+      );
+      if (!opened) throw StateError('zoiper_not_available');
     } catch (error) {
       if (!mounted) return;
-      final message = error is Problem
-          ? error.userMessage
-          : error is PlatformException
-              ? error.message ?? 'Не удалось открыть PortSIP'
-              : 'Не удалось открыть PortSIP';
+      final message =
+          error is Problem ? error.userMessage : 'Не удалось открыть Zoiper';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(message),
-          action: error is PlatformException && error.code == 'not_installed'
-              ? SnackBarAction(
+          action: error is Problem
+              ? null
+              : SnackBarAction(
                   label: 'Установить',
                   onPressed: () => launchUrl(
                       Uri.parse(
-                          'https://play.google.com/store/apps/details?id=com.portgo'),
-                      mode: LaunchMode.externalApplication))
-              : null));
+                          'https://www.zoiper.com/en/voip-softphone/download/current'),
+                      mode: LaunchMode.externalApplication))));
     } finally {
       if (mounted) setState(() => _callBusy = false);
     }
@@ -342,10 +369,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _notice('Разрешите доступ к микрофону');
         return;
       }
-      final dir = await getTemporaryDirectory();
       final opus = await _recorder.isEncoderSupported(AudioEncoder.opus);
-      _voicePath =
-          '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.${opus ? 'ogg' : 'm4a'}';
+      if (kIsWeb) {
+        _voicePath = '';
+      } else {
+        final dir = await getTemporaryDirectory();
+        _voicePath =
+            '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.${opus ? 'ogg' : 'm4a'}';
+      }
       await _recorder.start(
           RecordConfig(
               encoder: opus ? AudioEncoder.opus : AudioEncoder.aacLc,
@@ -377,7 +408,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _stoppingVoice = true;
     _clock?.cancel();
     try {
-      await _recorder.stop();
+      final recordedPath = await _recorder.stop();
+      if (recordedPath != null && recordedPath.isNotEmpty) {
+        _voicePath = recordedPath;
+      }
       if (!mounted) return;
       setState(() => _recording = false);
       if (cancel || _seconds < 1) {
@@ -396,7 +430,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _clearVoice() async {
     final path = _voicePath;
     _voicePath = null;
-    if (path != null && await File(path).exists()) await File(path).delete();
+    if (!kIsWeb && path != null && await File(path).exists()) {
+      await File(path).delete();
+    }
     if (mounted) setState(() {});
   }
 
@@ -406,10 +442,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (backend is! HttpBackend || _voicePath == null) return;
     setState(() => _sending = true);
     try {
-      await backend.sendFile(
-          conversationId: widget.conversationId,
-          filePath: _voicePath!,
-          voice: true);
+      if (kIsWeb) {
+        final bytes = await XFile(_voicePath!).readAsBytes();
+        await backend.sendFileBytes(
+            conversationId: widget.conversationId,
+            bytes: bytes,
+            fileName: 'voice_${DateTime.now().millisecondsSinceEpoch}.ogg',
+            contentType: 'audio/ogg',
+            voice: true);
+      } else {
+        await backend.sendFile(
+            conversationId: widget.conversationId,
+            filePath: _voicePath!,
+            voice: true);
+      }
       await _clearVoice();
       _load();
       _scrollBottom();
@@ -536,56 +582,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xff141d22)
-          : const Color(0xffeef2f1),
+      backgroundColor: Colors.white,
       appBar: AppBar(
-          title: _searching
-              ? TextField(
-                  autofocus: true,
-                  decoration: const InputDecoration(hintText: 'Поиск в чате'),
-                  onChanged: (s) => setState(() => _query = s.toLowerCase()))
-              : InkWell(
-                  onTap: _contactBusy ||
-                          !ref.watch(sessionControllerProvider).isAdmin
+          toolbarHeight: 64,
+          automaticallyImplyLeading: MediaQuery.sizeOf(context).width < 850,
+          shape: const Border(bottom: BorderSide(color: Color(0xffdddddd))),
+          title: InkWell(
+              onTap:
+                  _contactBusy || !ref.watch(sessionControllerProvider).isAdmin
                       ? null
                       : () => _openClient(),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Row(children: [
-                    OrderStatusAvatar(
-                        status: _latestOrderStatus,
-                        radius: 19,
-                        backgroundColor: const Color(0xffe2edff),
-                        child: Text(
-                            _title.isEmpty
-                                ? '?'
-                                : _title.characters.first.toUpperCase(),
-                            style: const TextStyle(
-                                fontSize: 17, fontWeight: FontWeight.w800))),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(_title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.w800)),
-                          Text(
-                              _connectionState == 'notAuthorized'
-                                  ? 'WhatsApp отключён'
-                                  : _phone.isEmpty
-                                      ? 'Переписка в WhatsApp'
-                                      : _phone,
-                              style: const TextStyle(
-                                  fontSize: 12, color: Color(0xff718096))),
-                        ])),
-                  ])),
+              borderRadius: BorderRadius.circular(12),
+              child: Row(children: [
+                CircleAvatar(
+                    radius: 20,
+                    backgroundColor: const Color(0xffe0e0e0),
+                    backgroundImage: _avatarUrl.isNotEmpty
+                        ? CachedNetworkImageProvider(_avatarUrl)
+                        : null,
+                    child: _avatarUrl.isEmpty
+                        ? Icon(_isGroup ? Icons.group : Icons.person,
+                            color: Colors.white)
+                        : null),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Text(_title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w600)),
+                      Text(
+                          _connectionState == 'notAuthorized'
+                              ? 'WhatsApp отключён'
+                              : _phone.isEmpty
+                                  ? 'Переписка в WhatsApp'
+                                  : _phone,
+                          style: const TextStyle(
+                              fontSize: 12, color: Color(0xff718096))),
+                    ])),
+              ])),
           actions: [
-            if (!_isGroup && PortSip.isSupported)
+            if (!_isGroup)
               IconButton(
-                  tooltip: 'Позвонить через PortSIP',
+                  tooltip: 'Позвонить через Zoiper',
                   icon: _callBusy
                       ? const SizedBox(
                           width: 20,
@@ -596,7 +638,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             if (ref.watch(sessionControllerProvider).isAdmin)
               IconButton(
                   tooltip: 'Создать заказ',
-                  icon: const Icon(Icons.add_rounded),
+                  icon: const Icon(Icons.add),
                   onPressed: _contactBusy
                       ? null
                       : () => _openClient(createOrder: true))
@@ -617,17 +659,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             onPressed: _load,
                             child: const Text(
                                 'Не удалось загрузить чат. Повторить')));
-                  final list = (snap.data ?? const <ChatMessage>[])
-                      .where((m) => m.text.toLowerCase().contains(_query))
-                      .toList();
+                  final list = snap.data ?? const <ChatMessage>[];
                   if (list.isEmpty)
-                    return Center(
+                    return const Center(
                         child: Text(
-                            _searching
-                                ? 'Ничего не найдено'
-                                : 'Начните общение: напишите или отправьте голосовое',
+                            'Начните общение: напишите или отправьте голосовое',
                             textAlign: TextAlign.center));
-                  if (!_searching && list.last.id != _lastMessageId) {
+                  if (list.last.id != _lastMessageId) {
                     final nearBottom = !_scroll.hasClients ||
                         _scroll.position.extentAfter < 100;
                     if (_lastMessageId == null || nearBottom) {
@@ -641,8 +679,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     Expanded(
                         child: ListView.builder(
                       controller: _scroll,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 12),
+                      padding: EdgeInsets.symmetric(
+                          horizontal:
+                              MediaQuery.sizeOf(context).width >= 850 ? 60 : 16,
+                          vertical: 24),
                       itemCount: list.length,
                       itemBuilder: (_, i) => GestureDetector(
                           key: ValueKey(list[i].id),
@@ -656,10 +696,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 8),
-                                  child: Chip(
-                                      label: Text(DateFormat('dd.MM.yyyy')
-                                          .format(
-                                              list[i].createdAt.toLocal())))),
+                                  child: Row(children: [
+                                    const Expanded(child: Divider()),
+                                    Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 16),
+                                        child: Text(
+                                            DateUtils.isSameDay(
+                                                    list[i].createdAt.toLocal(),
+                                                    DateTime.now())
+                                                ? 'Сегодня'
+                                                : DateFormat('dd.MM.yyyy')
+                                                    .format(list[i]
+                                                        .createdAt
+                                                        .toLocal()),
+                                            style: const TextStyle(
+                                                color: Colors.grey,
+                                                fontSize: 12))),
+                                    const Expanded(child: Divider()),
+                                  ])),
                             _MessageBubble(msg: list[i])
                           ])),
                     )),
@@ -689,41 +744,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       onPressed: () => setState(() => _reply = null),
                       icon: const Icon(Icons.close))),
             if (_recording || _voicePath != null)
-              Row(children: [
-                IconButton(
-                    tooltip: 'Отменить',
-                    onPressed: _sending
-                        ? null
-                        : () {
-                            if (_recording) {
-                              _stopVoice(cancel: true);
-                            } else {
-                              _clearVoice();
-                            }
-                          },
-                    icon: const Icon(Icons.delete_outline)),
-                Expanded(
-                    child: Text(_recording
-                        ? '● Запись ${_seconds ~/ 60}:${(_seconds % 60).toString().padLeft(2, '0')}'
-                        : 'Голосовое сохранено')),
-                IconButton(
-                    tooltip: 'Отправить голосовое',
-                    onPressed: _sending
-                        ? null
-                        : () {
-                            if (_recording) {
-                              _stopVoice();
-                            } else {
-                              _sendVoice();
-                            }
-                          },
-                    icon: const Icon(Icons.send))
-              ])
+              SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.only(bottom: 8),
+                  child: Row(children: [
+                    IconButton(
+                        tooltip: 'Отменить',
+                        onPressed: _sending
+                            ? null
+                            : () {
+                                if (_recording) {
+                                  _stopVoice(cancel: true);
+                                } else {
+                                  _clearVoice();
+                                }
+                              },
+                        icon: const Icon(Icons.delete_outline)),
+                    Expanded(
+                        child: Text(_recording
+                            ? '● Запись ${_seconds ~/ 60}:${(_seconds % 60).toString().padLeft(2, '0')}'
+                            : 'Голосовое сохранено')),
+                    IconButton(
+                        tooltip: 'Отправить голосовое',
+                        onPressed: _sending
+                            ? null
+                            : () {
+                                if (_recording) {
+                                  _stopVoice();
+                                } else {
+                                  _sendVoice();
+                                }
+                              },
+                        icon: const Icon(Icons.send))
+                  ]))
             else
               SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                  padding: EdgeInsets.fromLTRB(
+                      MediaQuery.sizeOf(context).width >= 850 ? 48 : 6,
+                      10,
+                      MediaQuery.sizeOf(context).width >= 850 ? 48 : 6,
+                      18),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -738,13 +800,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           onChanged: (_) => setState(() {}),
                           maxLines: 4,
                           minLines: 1,
-                          decoration: const InputDecoration(
-                              hintText: 'Сообщение', border: InputBorder.none),
+                          decoration: InputDecoration(
+                              hintText: 'Введите сообщение …',
+                              hintStyle: const TextStyle(
+                                  color: Color(0xff999999), fontSize: 15),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 12),
+                              enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(4),
+                                  borderSide: const BorderSide(
+                                      color: Color(0xffdddddd))),
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(4))),
                           onSubmitted: (_) => _sendText(),
                         ),
                       ),
                       const SizedBox(width: 6),
-                      IconButton.filled(
+                      IconButton(
+                        color: const Color(0xff888888),
                         tooltip: _input.text.trim().isEmpty
                             ? 'Записать голосовое'
                             : 'Отправить',
@@ -758,9 +831,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 width: 18,
                                 height: 18,
                                 child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white))
+                                    strokeWidth: 2, color: Colors.grey))
                             : Icon(_input.text.trim().isEmpty
-                                ? Icons.mic
+                                ? Icons.mic_none
                                 : Icons.send),
                       ),
                     ],
@@ -903,49 +976,47 @@ class _MessageBubble extends StatelessWidget {
     }
     final isMine = msg.direction == 'out';
     final content = _buildContent(context, isMine);
+    final timeAndStatus = Row(mainAxisSize: MainAxisSize.min, children: [
+      Text(
+        '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(msg.createdAt.toLocal())}',
+        style: const TextStyle(color: Color(0xff888888), fontSize: 11),
+      ),
+      if (isMine) ...[
+        const SizedBox(width: 4),
+        Icon(_statusIcon(msg.status),
+            size: 15,
+            color:
+                msg.status == 'read' ? const Color(0xff26b6cd) : Colors.grey),
+      ],
+    ]);
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.all(8),
-        constraints:
-            BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        margin: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width >= 850
+                ? 480
+                : MediaQuery.of(context).size.width * 0.78),
         decoration: BoxDecoration(
-          color: isMine ? AppColors.primary : AppColors.surface2,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isMine ? 16 : 4),
-            bottomRight: Radius.circular(isMine ? 4 : 16),
-          ),
+          color: isMine ? AppColors.primarySoft : const Color(0xfff2f6fb),
+          borderRadius: BorderRadius.circular(16),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (isMine && msg.senderName?.trim().isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text('Отправил: ${msg.senderName}',
-                    style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700)),
-              ),
             if (msg.quotedText != null && msg.deletedAt == null)
               Container(
                   padding: const EdgeInsets.all(8),
                   margin: const EdgeInsets.only(bottom: 6),
                   decoration: BoxDecoration(
                       border: Border(
-                          left: BorderSide(
-                              color:
-                                  isMine ? Colors.white70 : AppColors.primary,
-                              width: 3))),
+                          left:
+                              BorderSide(color: AppColors.primary, width: 3))),
                   child: Text(msg.quotedText!,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          color: isMine ? Colors.white70 : AppColors.ink))),
+                      style: TextStyle(color: const Color(0xff777777)))),
             content,
             if (msg.sendError != null ||
                 msg.status == 'failed' ||
@@ -957,9 +1028,7 @@ class _MessageBubble extends StatelessWidget {
                           (msg.status == 'failed'
                               ? 'Не удалось отправить'
                               : 'Отправка не подтверждена'),
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: isMine ? Colors.white : Colors.red))),
+                      style: TextStyle(fontSize: 11, color: Colors.red))),
             if (msg.actionState != null && msg.actionState != 'confirmed')
               Text(
                   switch (msg.actionState) {
@@ -967,26 +1036,34 @@ class _MessageBubble extends StatelessWidget {
                     'unknown' => 'Результат изменения неизвестен',
                     _ => 'Ожидаем подтверждение изменения'
                   },
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: isMine ? Colors.white70 : AppColors.inkTertiary)),
+                  style:
+                      TextStyle(fontSize: 11, color: const Color(0xff888888))),
             const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(msg.createdAt.toLocal())}',
-                  style: TextStyle(
-                      color: isMine ? Colors.white70 : AppColors.inkTertiary,
-                      fontSize: 11),
+            if (isMine && msg.senderName?.trim().isNotEmpty == true)
+              SizedBox(
+                width: (MediaQuery.sizeOf(context).width * .58)
+                    .clamp(220.0, 300.0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Отправил: ${msg.senderName}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Color(0xff888888),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    timeAndStatus,
+                  ],
                 ),
-                if (isMine) ...[
-                  const SizedBox(width: 4),
-                  Icon(_statusIcon(msg.status),
-                      size: 12, color: Colors.white70),
-                ],
-              ],
-            ),
+              )
+            else
+              Align(alignment: Alignment.centerRight, child: timeAndStatus),
           ],
         ),
       ),
@@ -1003,7 +1080,7 @@ class _MessageBubble extends StatelessWidget {
   }
 
   Widget _buildContent(BuildContext context, bool isMine) {
-    final color = isMine ? Colors.white : AppColors.ink;
+    const color = Color(0xff333333);
     if (msg.type == 'poll' && msg.deletedAt == null)
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Опрос',
