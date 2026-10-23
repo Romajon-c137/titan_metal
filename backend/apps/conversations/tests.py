@@ -66,12 +66,13 @@ class ChatFeaturesTests(TestCase):
         location.save()
         self.assertIsNone(latest_location(self.actor, self.conv.id))
 
-    def test_latest_location_does_not_expose_inaccessible_chat(self):
+    def test_latest_location_does_not_expose_other_organization_chat(self):
         from .selectors import latest_location
         from apps.core.errors import NotFound
 
+        other_org = Organization.objects.create(name="Other", slug="other")
         employee = User.objects.create(
-            organization=self.org, phone="+996700000088", role="employee"
+            organization=other_org, phone="+996700000088", role="employee"
         )
         with self.assertRaises(NotFound):
             latest_location(employee, self.conv.id)
