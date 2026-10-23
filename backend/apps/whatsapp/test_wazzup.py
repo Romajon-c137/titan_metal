@@ -49,6 +49,7 @@ class WazzupWebhookTests(TestCase):
             {"test": True},
             content_type="application/json",
             HTTP_AUTHORIZATION="Bearer separate-crm-key",
+            secure=True,
         )
         self.assertEqual(response.status_code, 200)
 
@@ -71,7 +72,11 @@ class WazzupWebhookTests(TestCase):
         }
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
-                self.url, payload, content_type="application/json", HTTP_AUTHORIZATION="Bearer secret"
+                self.url,
+                payload,
+                content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer secret",
+                secure=True,
             )
         self.assertEqual(response.status_code, 200)
         webhook = InboundWebhook.objects.get()
@@ -84,7 +89,9 @@ class WazzupWebhookTests(TestCase):
 
     @patch.dict("os.environ", {"WAZZUP_API_KEY": "secret"})
     def test_test_probe_returns_ok(self):
-        response = self.client.post(self.url, {"test": True}, content_type="application/json")
+        response = self.client.post(
+            self.url, {"test": True}, content_type="application/json", secure=True
+        )
         self.assertEqual(response.status_code, 200)
 
     def test_status_event_updates_existing_message(self):

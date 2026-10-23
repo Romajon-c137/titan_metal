@@ -183,7 +183,9 @@ CACHES = {
 
 CHANNEL_LAYERS = {
     "default": {
-        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        # Pub/Sub keeps long-lived WebSockets open without the five-second
+        # blocking-pop timeout used by the core layer in this dependency set.
+        "BACKEND": "channels_redis.pubsub.RedisPubSubChannelLayer",
         "CONFIG": {"hosts": [env("CHANNEL_LAYER_URL", default="redis://localhost:6379/2")]},
     }
 }

@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Iterable
 
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.db import connection, transaction
 
 from apps.core.counters import OrganizationCounter, next_value
@@ -39,8 +41,29 @@ def emit(
 
 
 def broadcast(event_id: int) -> None:
-    """
-    Заглушка: в фазе 3 подключится channel layer.
-    Сейчас просто логируем — событие уже сохранено, клиент сможет догрузить его REST-ом.
-    """
-    log.debug("event ready to broadcast id=%s", event_id)
+    event = Event.objects.filter(pk=event_id).first()
+    if event is None:
+        return
+    layer = get_channel_layer()
+    if layer is None:
+        log.warning("channel layer unavailable for event id=%s", event_id)
+        return
+    async_to_sync(layer.group_send)(
+        f"org.{event.organization_id}",
+        {
+            "type": "realtime.event",
+            "event": serialize_event(event),
+            "to_all": event.to_all,
+            "to_admins": event.to_admins,
+            "to_user_ids": event.to_user_ids,
+        },
+    )
+
+
+def serialize_event(event: Event) -> dict:
+    return {
+        "seq": event.seq,
+        "type": event.type,
+        "data": event.data,
+        "created_at": event.created_at.isoformat(),
+    }

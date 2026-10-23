@@ -11,6 +11,7 @@ from apps.conversations.views import ChatMediaView
 from apps.core.views import healthz, media_without_chats, readyz
 from apps.orders.views import OrderCountsView
 from apps.orders.views_requests import OrderRequestCountsView
+from apps.realtime.views import RealtimeTicketView
 from apps.calls.views import (
     CallDetailView,
     CallListView,
@@ -37,6 +38,7 @@ api_v1_patterns = [
     path("conversations/", include("apps.conversations.urls_item")),
     path("integrations/", include("apps.whatsapp.urls")),
     path("calls", CallListView.as_view(), name="call-list"),
+    path("realtime/ticket", RealtimeTicketView.as_view(), name="realtime-ticket"),
     path("calls/<int:pk>", CallDetailView.as_view(), name="call-detail"),
     path("calls/<int:pk>/recording", CallRecordingView.as_view(), name="call-recording"),
     path(
