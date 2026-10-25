@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/data/backend_provider.dart';
+import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import '../../design_system/tokens.dart';
+import '../../design_system/widgets/client_avatar.dart';
 import '../chats/audio_message_player.dart';
 import '../chats/chat_section_switcher.dart';
 
@@ -45,10 +47,12 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     super.dispose();
   }
 
-  void _load() {
+  void _load({bool force = false}) {
     if (!mounted) return;
+    final backend = ref.read(backendProvider);
+    if (force && backend is HttpBackend) backend.invalidateCallsCache();
     setState(() {
-      _future = ref.read(backendProvider).calls(
+      _future = backend.calls(
           query: _search.text.trim(),
           direction: _direction,
           status: _status,
@@ -337,7 +341,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                     groups.putIfAbsent(day, () => []).add(call);
                   }
                   return RefreshIndicator(
-                      onRefresh: () async => _load(),
+                      onRefresh: () async => _load(force: true),
                       child: ListView.builder(
                           padding: EdgeInsets.fromLTRB(
                               12, 4, 12, _recordingUrl == null ? 90 : 170),
@@ -416,18 +420,20 @@ class _CallTile extends StatelessWidget {
                           fontSize: 12, fontWeight: FontWeight.w800))
                 ])),
             title: Row(children: [
-              CircleAvatar(
-                  radius: 11,
-                  backgroundColor: color.withOpacity(.12),
-                  child: Icon(
-                      call.direction == 'outgoing'
-                          ? Icons.call_made
-                          : call.direction == 'internal'
-                              ? Icons.swap_horiz
-                              : Icons.call_received,
-                      size: 14,
-                      color: color)),
+              ClientAvatar(
+                  displayName: title,
+                  avatarUrl: call.contact?.avatarUrl ?? '',
+                  radius: 14),
               const SizedBox(width: 7),
+              Icon(
+                  call.direction == 'outgoing'
+                      ? Icons.call_made
+                      : call.direction == 'internal'
+                          ? Icons.swap_horiz
+                          : Icons.call_received,
+                  size: 15,
+                  color: color),
+              const SizedBox(width: 6),
               Expanded(
                   child: Text(title,
                       maxLines: 1,

@@ -38,12 +38,13 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   Future<List<ChatMessage>>? _future;
   bool _sending = false;
   bool _loadingMessages = false;
   final _recorder = AudioRecorder();
-  Timer? _poll, _clock;
+  Timer? _poll, _clock, _sendStatusPoll;
   bool _recording = false;
   bool _stoppingVoice = false, _appActive = true;
   int _seconds = 0;
@@ -53,7 +54,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String _callMode = '';
   String _avatarUrl = '';
   String _connectionState = '';
-  int _pollCount = 0;
   int? _lastMessageId;
   bool _showNewMessages = false;
   bool _contactBusy = false, _callBusy = false;
@@ -69,14 +69,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final backend = ref.read(backendProvider);
     if (backend is HttpBackend)
       backend.markChatRead(widget.conversationId).catchError((Object _) {});
-    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+    _poll = Timer.periodic(const Duration(seconds: 45), (_) {
       if (_appActive &&
           ModalRoute.of(context)?.isCurrent != false &&
           !_sending &&
-          !_recording) _load();
-      if (_appActive &&
-          ModalRoute.of(context)?.isCurrent != false &&
-          ++_pollCount % 12 == 0) _loadTitle();
+          !_recording) {
+        _load(force: true);
+        _loadTitle();
+      }
     });
     _loadTitle();
     _loadDialTarget();
@@ -180,14 +180,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  void _load() {
+  void _load({bool force = false}) {
     if (!mounted || _loadingMessages) return;
     _loadingMessages = true;
-    _future = ref
-        .read(backendProvider)
-        .messagesFor(widget.conversationId)
-        .whenComplete(() => _loadingMessages = false);
+    final backend = ref.read(backendProvider);
+    if (force && backend is HttpBackend) {
+      backend.invalidateMessagesCache(widget.conversationId);
+    }
+    final future = backend.messagesFor(widget.conversationId);
+    _future = future.whenComplete(() => _loadingMessages = false);
+    future.then((messages) {
+      if (messages.every((message) => message.status != 'pending')) {
+        _sendStatusPoll?.cancel();
+        _sendStatusPoll = null;
+      }
+    }).catchError((Object _) {});
     setState(() {});
+  }
+
+  void _refreshAfterSend() {
+    _load();
+    if (ref.read(backendProvider) is! HttpBackend) return;
+    _sendStatusPoll?.cancel();
+    var attempts = 0;
+    _sendStatusPoll = Timer.periodic(const Duration(seconds: 1), (timer) {
+      attempts++;
+      if (!mounted || !_appActive || attempts >= 12) {
+        timer.cancel();
+        if (identical(_sendStatusPoll, timer)) _sendStatusPoll = null;
+        return;
+      }
+      _load(force: true);
+    });
   }
 
   Future<void> _sendText() async {
@@ -211,7 +235,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           if (_input.text.trim() == text) _input.clear();
           _reply = null;
         });
-      _load();
+      _refreshAfterSend();
       _scrollBottom();
     } catch (e) {
       _notice('Сообщение не отправлено: $e');
@@ -239,7 +263,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (xfile == null || !mounted) return;
       await backend.sendFile(
           conversationId: widget.conversationId, filePath: xfile.path);
-      _load();
+      _refreshAfterSend();
       _scrollBottom();
     } catch (e) {
       _notice('Файл не отправлен: $e');
@@ -263,7 +287,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       await backend.sendFile(
           conversationId: widget.conversationId,
           filePath: result.files.first.path!);
-      _load();
+      _refreshAfterSend();
     } catch (e) {
       _notice('Файл не отправлен: $e');
     } finally {
@@ -352,7 +376,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             latitude: p.latitude,
             longitude: p.longitude,
             name: 'Моя геопозиция');
-        _load();
+        _refreshAfterSend();
       }
     } catch (e) {
       _notice('Геопозиция не отправлена: $e');
@@ -457,7 +481,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             voice: true);
       }
       await _clearVoice();
-      _load();
+      _refreshAfterSend();
       _scrollBottom();
     } catch (e) {
       _notice('Голосовое сохранено. Можно повторить отправку: $e');
@@ -495,7 +519,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ])));
     if (!mounted || action == null) return;
     if (action == 'reply') {
-      setState(() => _reply = msg);
+      _replyToMessage(msg);
       return;
     }
     if (action == 'copy') {
@@ -560,13 +584,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  void _replyToMessage(ChatMessage msg) {
+    if (msg.deletedAt != null || msg.type == 'call') return;
+    setState(() => _reply = msg);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inputFocus.requestFocus();
+    });
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _clock?.cancel();
+    _sendStatusPoll?.cancel();
     _recorder.dispose();
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -581,6 +615,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(backendChangesProvider, (_, next) {
+      if (next.hasValue &&
+          _appActive &&
+          ModalRoute.of(context)?.isCurrent != false) {
+        _load();
+        _loadTitle();
+      }
+    });
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -684,39 +726,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               MediaQuery.sizeOf(context).width >= 850 ? 60 : 16,
                           vertical: 24),
                       itemCount: list.length,
-                      itemBuilder: (_, i) => GestureDetector(
+                      itemBuilder: (_, i) => Column(children: [
+                        if (i == 0 ||
+                            DateFormat('yyyyMMdd')
+                                    .format(list[i - 1].createdAt.toLocal()) !=
+                                DateFormat('yyyyMMdd')
+                                    .format(list[i].createdAt.toLocal()))
+                          Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Row(children: [
+                                const Expanded(child: Divider()),
+                                Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 16),
+                                    child: Text(
+                                        DateUtils.isSameDay(
+                                                list[i].createdAt.toLocal(),
+                                                DateTime.now())
+                                            ? 'Сегодня'
+                                            : DateFormat('dd.MM.yyyy').format(
+                                                list[i].createdAt.toLocal()),
+                                        style: const TextStyle(
+                                            color: Colors.grey, fontSize: 12))),
+                                const Expanded(child: Divider()),
+                              ])),
+                        _SwipeToReply(
                           key: ValueKey(list[i].id),
                           onLongPress: () => _messageActions(list[i]),
-                          child: Column(children: [
-                            if (i == 0 ||
-                                DateFormat('yyyyMMdd').format(
-                                        list[i - 1].createdAt.toLocal()) !=
-                                    DateFormat('yyyyMMdd')
-                                        .format(list[i].createdAt.toLocal()))
-                              Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 8),
-                                  child: Row(children: [
-                                    const Expanded(child: Divider()),
-                                    Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 16),
-                                        child: Text(
-                                            DateUtils.isSameDay(
-                                                    list[i].createdAt.toLocal(),
-                                                    DateTime.now())
-                                                ? 'Сегодня'
-                                                : DateFormat('dd.MM.yyyy')
-                                                    .format(list[i]
-                                                        .createdAt
-                                                        .toLocal()),
-                                            style: const TextStyle(
-                                                color: Colors.grey,
-                                                fontSize: 12))),
-                                    const Expanded(child: Divider()),
-                                  ])),
-                            _MessageBubble(msg: list[i])
-                          ])),
+                          onReply: list[i].deletedAt == null &&
+                                  list[i].type != 'call'
+                              ? () => _replyToMessage(list[i])
+                              : null,
+                          child: _MessageBubble(msg: list[i]),
+                        ),
+                      ]),
                     )),
                     if (_showNewMessages)
                       TextButton.icon(
@@ -797,6 +840,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       Expanded(
                         child: TextField(
                           controller: _input,
+                          focusNode: _inputFocus,
                           onChanged: (_) => setState(() {}),
                           maxLines: 4,
                           minLines: 1,
@@ -827,11 +871,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                 ? _startVoice
                                 : _sendText,
                         icon: _sending
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.grey))
+                            ? const _SendingShimmerIcon()
                             : Icon(_input.text.trim().isEmpty
                                 ? Icons.mic_none
                                 : Icons.send),
@@ -843,6 +883,143 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SendingShimmerIcon extends StatefulWidget {
+  const _SendingShimmerIcon();
+
+  @override
+  State<_SendingShimmerIcon> createState() => _SendingShimmerIconState();
+}
+
+class _SendingShimmerIconState extends State<_SendingShimmerIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, child) {
+        final center = -2.0 + (_controller.value * 4.0);
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => LinearGradient(
+            begin: Alignment(center - 1, 0),
+            end: Alignment(center + 1, 0),
+            colors: const [
+              Color(0xffaaaaaa),
+              Color(0xffaaaaaa),
+              Color(0xffffffff),
+              Color(0xffaaaaaa),
+              Color(0xffaaaaaa),
+            ],
+            stops: const [0, .34, .5, .66, 1],
+          ).createShader(bounds),
+          child: child,
+        );
+      },
+      child: const Icon(Icons.send),
+    );
+  }
+}
+
+class _SwipeToReply extends StatefulWidget {
+  const _SwipeToReply({
+    super.key,
+    required this.child,
+    required this.onLongPress,
+    this.onReply,
+  });
+
+  final Widget child;
+  final VoidCallback onLongPress;
+  final VoidCallback? onReply;
+
+  @override
+  State<_SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<_SwipeToReply> {
+  static const _triggerDistance = 52.0;
+  static const _maxDistance = 72.0;
+
+  double _offset = 0;
+  bool _dragging = false;
+
+  void _update(DragUpdateDetails details) {
+    final next = (_offset + details.delta.dx).clamp(0.0, _maxDistance);
+    if (next != _offset) setState(() => _offset = next);
+  }
+
+  void _finish() {
+    final shouldReply = _offset >= _triggerDistance;
+    setState(() {
+      _dragging = false;
+      _offset = 0;
+    });
+    if (shouldReply) {
+      HapticFeedback.selectionClick();
+      widget.onReply?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (_offset / _triggerDistance).clamp(0.0, 1.0);
+    return Stack(
+      alignment: Alignment.centerLeft,
+      children: [
+        if (widget.onReply != null)
+          Positioned(
+            left: 14,
+            child: Opacity(
+              opacity: progress,
+              child: Transform.scale(
+                scale: 0.75 + progress * 0.25,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.reply_rounded,
+                      size: 22, color: AppColors.primary),
+                ),
+              ),
+            ),
+          ),
+        AnimatedContainer(
+          duration:
+              _dragging ? Duration.zero : const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(_offset, 0, 0),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onLongPress: widget.onLongPress,
+            onHorizontalDragStart: widget.onReply == null
+                ? null
+                : (_) => setState(() => _dragging = true),
+            onHorizontalDragUpdate: widget.onReply == null ? null : _update,
+            onHorizontalDragEnd:
+                widget.onReply == null ? null : (_) => _finish(),
+            onHorizontalDragCancel: widget.onReply == null ? null : _finish,
+            child: widget.child,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -860,47 +1037,65 @@ class _AttachSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.all(12),
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceEvenly,
-        children: [
-          _AttachButton(
-              icon: Icons.photo_camera,
-              label: 'Камера',
-              color: AppColors.primary,
-              onTap: onCamera),
-          _AttachButton(
-              icon: Icons.image,
-              label: 'Галерея',
-              color: Colors.deepPurple,
-              onTap: onGallery),
-          _AttachButton(
-              icon: Icons.description,
-              label: 'Файл',
-              color: Colors.teal,
-              onTap: onFile),
-          _AttachButton(
-              icon: Icons.location_on,
-              label: 'Локация',
-              color: Colors.orange,
-              onTap: onLocation),
-          _AttachButton(
-              icon: Icons.person,
-              label: 'Контакт',
-              color: Colors.indigo,
-              onTap: onContact),
-          _AttachButton(
-              icon: Icons.poll_outlined,
-              label: 'Опрос',
-              color: Colors.green,
-              onTap: onPoll),
-        ],
+    return SafeArea(
+      minimum: const EdgeInsets.all(12),
+      child: Center(
+        heightFactor: 1,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 420),
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x26000000),
+                blurRadius: 24,
+                offset: Offset(0, 8),
+              ),
+            ],
+          ),
+          child: GridView.count(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisCount: 3,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 1.12,
+            children: [
+              _AttachButton(
+                  icon: Icons.photo_camera,
+                  label: 'Камера',
+                  color: AppColors.primary,
+                  onTap: onCamera),
+              _AttachButton(
+                  icon: Icons.image,
+                  label: 'Галерея',
+                  color: Colors.deepPurple,
+                  onTap: onGallery),
+              _AttachButton(
+                  icon: Icons.description,
+                  label: 'Файл',
+                  color: Colors.teal,
+                  onTap: onFile),
+              _AttachButton(
+                  icon: Icons.location_on,
+                  label: 'Локация',
+                  color: Colors.orange,
+                  onTap: onLocation),
+              _AttachButton(
+                  icon: Icons.person,
+                  label: 'Контакт',
+                  color: Colors.indigo,
+                  onTap: onContact),
+              _AttachButton(
+                  icon: Icons.poll_outlined,
+                  label: 'Опрос',
+                  color: Colors.green,
+                  onTap: onPoll),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -921,24 +1116,25 @@ class _AttachButton extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
-      child: SizedBox(
-        width: 80,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                    color: color.withOpacity(0.15), shape: BoxShape.circle),
-                child: Icon(icon, color: color, size: 26),
-              ),
-              const SizedBox(height: 6),
-              Text(label, style: Theme.of(context).textTheme.labelSmall),
-            ],
-          ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                  color: color.withOpacity(0.15), shape: BoxShape.circle),
+              child: Icon(icon, color: color, size: 26),
+            ),
+            const SizedBox(height: 7),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelSmall),
+          ],
         ),
       ),
     );
@@ -1073,8 +1269,8 @@ class _MessageBubble extends StatelessWidget {
   IconData _statusIcon(String s) {
     if (s == 'read') return Icons.done_all;
     if (s == 'delivered') return Icons.done_all;
-    if (s == 'sent') return Icons.done;
-    if (s == 'sending' || s == 'pending') return Icons.access_time;
+    if (s == 'sent' || s == 'sending') return Icons.done_all;
+    if (s == 'pending') return Icons.done;
     if (s == 'failed') return Icons.error_outline;
     return Icons.help_outline;
   }

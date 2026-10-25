@@ -35,11 +35,18 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Тестовый диалог'), findsOneWidget);
     expect(find.text('12'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.byTooltip('Поиск'));
+    await tester.pump();
     expect(find.byType(TextField), findsOneWidget);
     expect(find.byType(ChoiceChip), findsNothing);
     await tester.enterText(find.byType(TextField), 'нет совпадений');
     await tester.pump();
     expect(find.text('Нет чатов'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть поиск'));
+    await tester.pump();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Тестовый диалог'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

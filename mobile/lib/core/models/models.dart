@@ -300,14 +300,17 @@ class ContactBrief {
   const ContactBrief(
       {required this.id,
       required this.displayName,
-      required this.primaryPhone});
+      required this.primaryPhone,
+      this.avatarUrl = ''});
   final int id;
   final String displayName;
   final String? primaryPhone;
+  final String avatarUrl;
   factory ContactBrief.fromJson(Map<String, dynamic> j) => ContactBrief(
         id: (j['id'] as num).toInt(),
         displayName: j['display_name'] as String,
         primaryPhone: j['primary_phone'] as String?,
+        avatarUrl: j['avatar_url'] as String? ?? '',
       );
 }
 

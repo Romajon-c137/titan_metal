@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/data/backend_provider.dart';
+import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import 'chat_screen.dart';
 import 'order_status_avatar.dart';
@@ -20,14 +21,15 @@ class _ChatsState extends ConsumerState<ChatsScreen>
   List<Conversation> _chats = [];
   Timer? _timer;
   bool _loading = false, _active = true;
+  bool _searchVisible = false;
   String _query = '', _error = '';
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_active) _load();
+    _timer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (_active) _load(force: true);
     });
   }
 
@@ -44,11 +46,15 @@ class _ChatsState extends ConsumerState<ChatsScreen>
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) async {
     if (_loading) return;
     _loading = true;
     try {
-      final chats = await ref.read(backendProvider).conversations();
+      final backend = ref.read(backendProvider);
+      if (force && backend is HttpBackend) {
+        backend.invalidateConversationsCache();
+      }
+      final chats = await backend.conversations();
       if (mounted)
         setState(() {
           _chats = chats;
@@ -85,6 +91,9 @@ class _ChatsState extends ConsumerState<ChatsScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(backendChangesProvider, (_, next) {
+      if (next.hasValue && _active) _load();
+    });
     final wide = MediaQuery.sizeOf(context).width >= 850;
     final theme = ThemeData.light().copyWith(
       scaffoldBackgroundColor: Colors.white,
@@ -114,33 +123,44 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                 child: Text('WhatsApp',
                     style: TextStyle(fontSize: 20, color: Color(0xff333333)))),
             IconButton(
+                tooltip: _searchVisible ? 'Закрыть поиск' : 'Поиск',
+                onPressed: () {
+                  setState(() {
+                    _searchVisible = !_searchVisible;
+                    if (!_searchVisible) _query = '';
+                  });
+                  if (!_searchVisible) FocusScope.of(context).unfocus();
+                },
+                icon: Icon(_searchVisible ? Icons.close : Icons.search,
+                    color: const Color(0xff1d75dd))),
+            IconButton(
+                tooltip: 'Контакты',
+                onPressed: () => context.push('/more/contacts'),
+                icon: const Icon(Icons.add, color: Colors.grey)),
+            IconButton(
                 tooltip: 'Звонки',
                 onPressed: () => context.go('/calls'),
                 icon:
                     const Icon(Icons.phone_outlined, color: Color(0xff1d75dd))),
           ])),
-      Padding(
-          padding: const EdgeInsets.fromLTRB(12, 18, 8, 18),
-          child: Row(children: [
-            Expanded(
-                child: TextField(
-                    onChanged: (v) => setState(() => _query = v),
-                    decoration: InputDecoration(
-                        hintText: 'Поиск',
-                        isDense: true,
-                        contentPadding: const EdgeInsets.all(12),
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(4),
-                            borderSide:
-                                const BorderSide(color: Color(0xffdddddd)))))),
-            IconButton(
-                tooltip: 'Контакты',
-                onPressed: () => context.push('/more/contacts'),
-                icon: const Icon(Icons.add, color: Colors.grey)),
-          ])),
+      if (_searchVisible)
+        Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+            child: TextField(
+                autofocus: true,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                    hintText: 'Поиск',
+                    prefixIcon: const Icon(Icons.search),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.all(12),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(4),
+                        borderSide:
+                            const BorderSide(color: Color(0xffdddddd)))))),
       Expanded(
           child: RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: () => _load(force: true),
               child: list.isEmpty
                   ? ListView(children: [
                       Padding(

@@ -9,6 +9,7 @@ import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
+import '../../design_system/widgets/client_avatar.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/status_badge.dart';
@@ -220,11 +221,10 @@ class OrderCard extends StatelessWidget {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    const CircleAvatar(
+                    ClientAvatar(
+                      displayName: order.contact!.displayName,
+                      avatarUrl: order.contact!.avatarUrl,
                       radius: 14,
-                      backgroundColor: AppColors.surface2,
-                      child: Icon(Icons.person_outline,
-                          size: 16, color: AppColors.inkSecondary),
                     ),
                     const SizedBox(width: 8),
                     Expanded(

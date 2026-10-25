@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/models/models.dart';
+import '../../design_system/widgets/client_avatar.dart';
 
 Future<Contact?> pickContact(BuildContext context, List<Contact> contacts,
         {int? selectedId, Future<Contact?> Function(String query)? onCreate}) =>
@@ -28,12 +29,8 @@ class ContactIdentity extends StatelessWidget {
             phone.replaceAll(RegExp(r'\D'), '') &&
         phone.isNotEmpty;
     return Row(children: [
-      CircleAvatar(
-          backgroundColor: theme.colorScheme.primaryContainer,
-          foregroundColor: theme.colorScheme.onPrimaryContainer,
-          child: onlyPhone || name.isEmpty
-              ? const Icon(Icons.person_outline)
-              : Text(name.characters.first.toUpperCase())),
+      ClientAvatar(
+          displayName: onlyPhone ? '' : name, avatarUrl: contact.avatarUrl),
       const SizedBox(width: 12),
       Expanded(
           child:

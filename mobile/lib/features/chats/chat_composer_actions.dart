@@ -8,7 +8,7 @@ extension _ComposerActions on _ChatScreenState {
     _setSending(true);
     try {
       await backend.sendStructuredMessage(conversationId, data);
-      _load();
+      _refreshAfterSend();
       _scrollBottom();
     } catch (e) {
       _notice('Сообщение не отправлено: $e');

@@ -6,10 +6,12 @@ import 'package:intl/intl.dart' hide TextDirection;
 import '../../app/router.dart';
 import '../../core/errors/problem.dart';
 import '../../core/data/backend_provider.dart';
+import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/client_avatar.dart';
 import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/money_field.dart';
 import '../../design_system/widgets/status_badge.dart';
@@ -36,8 +38,12 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
     _load();
   }
 
-  void _load() {
-    _future = ref.read(backendProvider).getOrder(widget.orderId);
+  void _load({bool force = false}) {
+    final backend = ref.read(backendProvider);
+    if (force && backend is HttpBackend) {
+      backend.invalidateOrderCache(widget.orderId);
+    }
+    _future = backend.getOrder(widget.orderId);
     setState(() {});
   }
 
@@ -147,7 +153,7 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
       appBar: AppBar(title: const Text('Заказ'), actions: [
         IconButton(
             tooltip: 'Обновить заказ',
-            onPressed: _load,
+            onPressed: () => _load(force: true),
             icon: const Icon(Icons.refresh))
       ]),
       body: FutureBuilder<Order>(
@@ -374,12 +380,9 @@ class _FullBody extends ConsumerWidget {
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: CircleAvatar(
-                    child: Text((order.contact?.displayName.isNotEmpty == true
-                            ? order.contact!.displayName
-                            : '?')
-                        .characters
-                        .first)),
+                leading: ClientAvatar(
+                    displayName: order.contact?.displayName ?? '',
+                    avatarUrl: order.contact?.avatarUrl ?? ''),
                 title: Text(order.contact?.displayName ?? '—',
                     style: text.titleMedium),
                 subtitle: admin && order.contact?.primaryPhone != null

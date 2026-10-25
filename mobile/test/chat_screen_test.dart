@@ -109,6 +109,44 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('swiping a message right starts a focused reply', (tester) async {
+    await open(tester, _ChatFixture());
+    await tester.drag(find.byKey(const ValueKey(1)), const Offset(80, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ответ на сообщение'), findsOneWidget);
+    expect(find.text('Привет'), findsNWidgets(2));
+    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('attachment actions form an aligned three by two grid',
+      (tester) async {
+    await open(tester, _ChatFixture());
+    await tester.tap(find.byTooltip('Прикрепить'));
+    await tester.pumpAndSettle();
+
+    final camera = tester.getCenter(find.text('Камера'));
+    final gallery = tester.getCenter(find.text('Галерея'));
+    final file = tester.getCenter(find.text('Файл'));
+    final location = tester.getCenter(find.text('Локация'));
+    final contact = tester.getCenter(find.text('Контакт'));
+    final poll = tester.getCenter(find.text('Опрос'));
+
+    expect(camera.dy, closeTo(gallery.dy, 0.1));
+    expect(camera.dy, closeTo(file.dy, 0.1));
+    expect(location.dy, closeTo(contact.dy, 0.1));
+    expect(location.dy, closeTo(poll.dy, 0.1));
+    expect(camera.dx, closeTo(location.dx, 0.1));
+    expect(gallery.dx, closeTo(contact.dx, 0.1));
+    expect(file.dx, closeTo(poll.dx, 0.1));
+    expect(camera.dy, lessThan(location.dy));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('failed send retains draft and reports failure', (tester) async {
     await open(tester, _ChatFixture()..failSend = true);
     await tester.enterText(find.byType(TextField), 'Не терять черновик');
@@ -135,6 +173,39 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('pending uses one check and sending uses two checks',
+      (tester) async {
+    final backend = _ChatFixture();
+    backend.newMessages.addAll([
+      ChatMessage(
+          id: 3,
+          text: 'В очереди',
+          direction: 'out',
+          createdAt: DateTime(2026, 10, 1, 12, 2),
+          status: 'pending'),
+      ChatMessage(
+          id: 4,
+          text: 'Передано провайдеру',
+          direction: 'out',
+          createdAt: DateTime(2026, 10, 1, 12, 3),
+          status: 'sending'),
+    ]);
+    await open(tester, backend);
+
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey(3)),
+            matching: find.byIcon(Icons.done)),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey(4)),
+            matching: find.byIcon(Icons.done_all)),
+        findsOneWidget);
+    expect(find.byIcon(Icons.access_time), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('typing a new draft while sending does not erase it',
       (tester) async {
     final backend = _ChatFixture()..sendGate = Completer<void>();
@@ -143,6 +214,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Отправить'));
     await tester.pump();
+    expect(find.byIcon(Icons.send), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     await tester.enterText(find.byType(TextField), 'Новый черновик');
     backend.sendGate!.complete();
     await tester.pumpAndSettle();
@@ -162,7 +235,7 @@ void main() {
         direction: 'in',
         createdAt: DateTime(2026, 10, 1, 12, 2),
         status: 'received'));
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(seconds: 45));
     await tester.pumpAndSettle();
     expect(find.text('Новое входящее'), findsOneWidget);
     expect(tester.takeException(), isNull);

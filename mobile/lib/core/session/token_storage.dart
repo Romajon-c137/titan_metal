@@ -9,6 +9,7 @@ class TokenStorage {
   static const _accessKey = 'auth.access';
   static const _refreshKey = 'auth.refresh';
   static const _deviceKey = 'auth.device_id';
+  static const _realtimeSeqPrefix = 'realtime.last_seq';
 
   final FlutterSecureStorage _storage;
   int _generation = 0;
@@ -21,6 +22,14 @@ class TokenStorage {
 
   Future<String?> readAccess() => _storage.read(key: _accessKey);
   Future<String?> readRefresh() => _storage.read(key: _refreshKey);
+
+  Future<int?> readRealtimeSeq(String scope) async {
+    final value = await _storage.read(key: '$_realtimeSeqPrefix.$scope');
+    return value == null ? null : int.tryParse(value);
+  }
+
+  Future<void> saveRealtimeSeq(String scope, int seq) =>
+      _storage.write(key: '$_realtimeSeqPrefix.$scope', value: '$seq');
 
   Future<void> clear() async {
     _generation++;

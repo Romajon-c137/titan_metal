@@ -11,18 +11,32 @@ import '../errors/problem.dart';
 import '../models/models.dart';
 import '../session/token_storage.dart';
 import 'backend.dart';
+import 'realtime_client.dart';
 import 'session_interceptor.dart';
 
 /// HTTP-реализация Backend. Работает по контракту openapi.yaml.
 class HttpBackend implements Backend {
   HttpBackend({required Dio dio, required TokenStorage tokens})
       : _dio = dio,
-        _tokens = tokens;
+        _tokens = tokens {
+    _realtime = RealtimeClient(
+      dio: dio,
+      readCursor: tokens.readRealtimeSeq,
+      writeCursor: tokens.saveRealtimeSeq,
+      onEvent: _onRealtimeEvent,
+    );
+  }
 
   final Dio _dio;
   final TokenStorage _tokens;
   final Uuid _uuid = const Uuid();
   final _bus = StreamController<void>.broadcast();
+  final Map<String, Object> _cache = {};
+  final Map<String, Future<Object>> _inflight = {};
+  final Map<String, int> _cacheGeneration = {};
+  int _cacheEpoch = 0;
+  late final RealtimeClient _realtime;
+  Timer? _realtimeEmitTimer;
 
   Me? _me;
   int _sessionEpoch = 0;
@@ -33,7 +47,97 @@ class HttpBackend implements Backend {
     if (!_bus.isClosed) _bus.add(null);
   }
 
-  void dispose() => _bus.close();
+  void dispose() {
+    _realtimeEmitTimer?.cancel();
+    unawaited(_realtime.dispose());
+    _bus.close();
+  }
+
+  Future<T> _cached<T extends Object>(String key, Future<T> Function() loader) {
+    final cached = _cache[key];
+    if (cached != null) return Future<T>.value(cached as T);
+    final inflight = _inflight[key];
+    if (inflight != null) return inflight.then((value) => value as T);
+    final epoch = _cacheEpoch;
+    final generation = _cacheGeneration[key] ?? 0;
+    final future = loader();
+    _inflight[key] = future;
+    return future.then((value) {
+      if (_cacheEpoch == epoch && (_cacheGeneration[key] ?? 0) == generation) {
+        _cache[key] = value;
+      }
+      return value;
+    }).whenComplete(() {
+      if (identical(_inflight[key], future)) _inflight.remove(key);
+    });
+  }
+
+  void _invalidate(String prefix) {
+    bool matches(String key) => key == prefix || key.startsWith('$prefix:');
+    final keys = <String>{
+      ..._cache.keys.where(matches),
+      ..._inflight.keys.where(matches),
+      ..._cacheGeneration.keys.where(matches),
+    };
+    for (final key in keys) {
+      _cache.remove(key);
+      _inflight.remove(key);
+      _cacheGeneration[key] = (_cacheGeneration[key] ?? 0) + 1;
+    }
+  }
+
+  void _clearCache() {
+    _cacheEpoch++;
+    _cache.clear();
+    _inflight.clear();
+    _cacheGeneration.clear();
+  }
+
+  void invalidateConversationsCache() => _invalidate('conversations');
+  void invalidateMessagesCache(int conversationId) =>
+      _invalidate('messages:$conversationId');
+  void invalidateCallsCache() => _invalidate('calls');
+  void invalidateOrderCache(int orderId) {
+    _invalidate('order:$orderId');
+    _invalidate('orders');
+    _invalidate('order-counts');
+  }
+
+  void _onRealtimeEvent(RealtimeEvent event) {
+    if (event.type == 'resync_required') {
+      _clearCache();
+    } else if (event.type == 'message.created' ||
+        event.type == 'message.updated' ||
+        event.type == 'conversation.updated') {
+      _invalidate('conversations');
+      final conversationId = (event.data['conversation_id'] as num?)?.toInt();
+      if (conversationId != null) {
+        _invalidate('messages:$conversationId');
+        _invalidate('chat-location:$conversationId');
+      }
+    } else if (event.type.startsWith('order_request.')) {
+      _invalidate('order-requests');
+      _invalidate('pending-request-count');
+      _invalidate('orders');
+      _invalidate('order-counts');
+      final orderId = (event.data['order_id'] as num?)?.toInt();
+      if (orderId != null) _invalidate('order:$orderId');
+    } else if (event.type.startsWith('order.')) {
+      _invalidate('orders');
+      _invalidate('order-counts');
+      final orderId = (event.data['order_id'] as num?)?.toInt();
+      if (orderId != null) _invalidate('order:$orderId');
+    }
+    _realtimeEmitTimer?.cancel();
+    _realtimeEmitTimer = Timer(const Duration(milliseconds: 120), _emit);
+  }
+
+  void _startRealtime() {
+    final me = _me;
+    if (me == null) return;
+    unawaited(
+        _realtime.start(organizationId: me.organization.id, userId: me.id));
+  }
 
   @override
   Me? get currentMe => _me;
@@ -96,6 +200,7 @@ class HttpBackend implements Backend {
         _me != null &&
         !SessionInterceptor.publicPaths.contains(e.requestOptions.uri.path)) {
       _me = null;
+      _clearCache();
       unawaited(_tokens.clear());
       _emit();
     }
@@ -118,8 +223,10 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<Map<String, dynamic>> administrationRead(String path) => _run(
-      () => _dio.get<dynamic>('/api/v1/administration/$path'), (data) => data);
+  Future<Map<String, dynamic>> administrationRead(String path) => _cached(
+      'administration:$path',
+      () => _run(() => _dio.get<dynamic>('/api/v1/administration/$path'),
+          (data) => data));
   @override
   Future<Map<String, dynamic>> administrationWrite(
       String path, Map<String, dynamic> fields,
@@ -137,6 +244,9 @@ class HttpBackend implements Backend {
         !path.endsWith('/revoke')) {
       await _refreshMe();
     }
+    _invalidate('employees');
+    _invalidate('districts');
+    _invalidate('administration');
     _emit();
     return result;
   }
@@ -173,6 +283,7 @@ class HttpBackend implements Backend {
   }
 
   Future<void> _finishLogin(Map<String, dynamic> data) async {
+    _clearCache();
     final access = data['access'] as String?;
     final refresh = data['refresh'] as String?;
     if (access != null && refresh != null) {
@@ -184,6 +295,7 @@ class HttpBackend implements Backend {
       await _refreshMe();
     }
     _emit();
+    _startRealtime();
   }
 
   Future<void> _refreshMe() async {
@@ -203,6 +315,7 @@ class HttpBackend implements Backend {
     try {
       await _refreshMe();
       _emit();
+      _startRealtime();
     } on Problem catch (error) {
       if (error.status != 401) rethrow;
       await _tokens.clear();
@@ -264,7 +377,9 @@ class HttpBackend implements Backend {
   @override
   Future<void> logout() async {
     _sessionEpoch++;
+    await _realtime.stop();
     _me = null;
+    _clearCache();
     _emit();
     final refresh = await _tokens.readRefresh();
     final access = await _tokens.readAccess();
@@ -284,24 +399,35 @@ class HttpBackend implements Backend {
   // ---- refs ------------------------------------------------------------
 
   @override
-  Future<List<District>> districts() =>
-      _runList(() => _dio.get<dynamic>('/api/v1/districts'), District.fromJson);
+  Future<List<District>> districts() => _cached(
+      'districts',
+      () => _runList(
+          () => _dio.get<dynamic>('/api/v1/districts'), District.fromJson));
 
   @override
-  Future<List<Contact>> contacts({String? query}) => _runList(
-      () => _dio.get<dynamic>('/api/v1/contacts', queryParameters: {
-            if (query != null && query.isNotEmpty) 'query': query
-          }),
-      Contact.fromJson);
+  Future<List<Contact>> contacts({String? query}) {
+    final normalized = query?.trim() ?? '';
+    return _cached(
+        'contacts:$normalized',
+        () => _runList(
+            () => _dio.get<dynamic>('/api/v1/contacts', queryParameters: {
+                  if (normalized.isNotEmpty) 'query': normalized
+                }),
+            Contact.fromJson));
+  }
 
   @override
-  Future<List<Employee>> employees({String? query, MasterGroup? workGroup}) =>
-      _runList(
-          () => _dio.get<dynamic>('/api/v1/employees', queryParameters: {
-                if (query != null && query.isNotEmpty) 'query': query,
-                if (workGroup != null) 'work_group': workGroup.wire,
-              }),
-          Employee.fromJson);
+  Future<List<Employee>> employees({String? query, MasterGroup? workGroup}) {
+    final normalized = query?.trim() ?? '';
+    return _cached(
+        'employees:$normalized:${workGroup?.wire ?? ''}',
+        () => _runList(
+            () => _dio.get<dynamic>('/api/v1/employees', queryParameters: {
+                  if (normalized.isNotEmpty) 'query': normalized,
+                  if (workGroup != null) 'work_group': workGroup.wire,
+                }),
+            Employee.fromJson));
+  }
 
   @override
   Future<List<CallRecord>> calls({
@@ -310,10 +436,17 @@ class HttpBackend implements Backend {
     String? status,
     DateTime? from,
     DateTime? to,
-  }) =>
-      _runList(
+  }) {
+    final normalized = query?.trim() ?? '';
+    final fromKey = from?.toIso8601String().substring(0, 10) ?? '';
+    final toKey = to?.toIso8601String().substring(0, 10) ?? '';
+    final key =
+        'calls:$normalized:${direction ?? ''}:${status ?? ''}:$fromKey:$toKey';
+    return _cached(
+      key,
+      () => _runList(
           () => _dio.get<dynamic>('/api/v1/calls', queryParameters: {
-                if (query != null && query.isNotEmpty) 'query': query,
+                if (normalized.isNotEmpty) 'query': normalized,
                 if (direction != null && direction != 'all')
                   'direction': direction,
                 if (status != null && status != 'all') 'status': status,
@@ -322,7 +455,9 @@ class HttpBackend implements Backend {
                 if (to != null) 'to': to.toIso8601String().substring(0, 10),
                 'limit': 100,
               }),
-          CallRecord.fromJson);
+          CallRecord.fromJson),
+    );
+  }
 
   @override
   Future<String> callRecordingUrl(int callId) => _run(
@@ -345,6 +480,8 @@ class HttpBackend implements Backend {
             },
             options: _idem()),
         Contact.fromJson);
+    _invalidate('contacts');
+    _invalidate('conversations');
     _emit();
     return contact;
   }
@@ -362,14 +499,19 @@ class HttpBackend implements Backend {
           }));
 
   @override
-  Future<Contact> getContact(int id) =>
-      _run(() => _dio.get<dynamic>('/api/v1/contacts/$id'), Contact.fromJson);
+  Future<Contact> getContact(int id) => _cached(
+      'contact:$id',
+      () => _run(
+          () => _dio.get<dynamic>('/api/v1/contacts/$id'), Contact.fromJson));
 
   @override
-  Future<Contact> contactFromChat(int conversationId) => _run(
-      () => _dio.post<dynamic>('/api/v1/conversations/$conversationId/contact',
-          options: _idem()),
-      Contact.fromJson);
+  Future<Contact> contactFromChat(int conversationId) => _cached(
+      'chat-contact:$conversationId',
+      () => _run(
+          () => _dio.post<dynamic>(
+              '/api/v1/conversations/$conversationId/contact',
+              options: _idem()),
+          Contact.fromJson));
 
   @override
   Future<Contact> saveContact(
@@ -379,6 +521,13 @@ class HttpBackend implements Backend {
             data: {'display_name': displayName, 'note': note},
             options: _idem()),
         Contact.fromJson);
+    _invalidate('contacts');
+    _invalidate('contact:$id');
+    _cache['contact:$id'] = contact;
+    _invalidate('conversations');
+    _invalidate('chat-contact');
+    _invalidate('chat-call-target');
+    _invalidate('orders');
     _emit();
     return contact;
   }
@@ -392,23 +541,32 @@ class HttpBackend implements Backend {
       int? contactId,
       bool onlyMine = false}) {
     final params = <String, dynamic>{};
-    if (statuses != null && statuses.isNotEmpty)
-      params['status'] = statuses.map((s) => s.wire).join(',');
+    final statusKey = statuses?.map((s) => s.wire).toList() ?? <String>[];
+    statusKey.sort();
+    if (statusKey.isNotEmpty) params['status'] = statusKey.join(',');
     if (districtId != null) params['district_id'] = districtId;
     if (contactId != null) params['contact_id'] = contactId;
     if (onlyMine) params['assignee'] = 'me';
-    return _runList(
-        () => _dio.get<dynamic>('/api/v1/orders', queryParameters: params),
-        Order.fromJson);
+    final key =
+        'orders:${statusKey.join(',')}:${districtId ?? ''}:${contactId ?? ''}:$onlyMine';
+    return _cached(
+        key,
+        () => _runList(
+            () => _dio.get<dynamic>('/api/v1/orders', queryParameters: params),
+            Order.fromJson));
   }
 
   @override
-  Future<Order> getOrder(int id) =>
-      _run(() => _dio.get<dynamic>('/api/v1/orders/$id'), Order.fromJson);
+  Future<Order> getOrder(int id) => _cached(
+      'order:$id',
+      () =>
+          _run(() => _dio.get<dynamic>('/api/v1/orders/$id'), Order.fromJson));
 
   @override
-  Future<OrderCounts> orderCounts() => _run(
-      () => _dio.get<dynamic>('/api/v1/orders/counts'), OrderCounts.fromJson);
+  Future<OrderCounts> orderCounts() => _cached(
+      'order-counts',
+      () => _run(() => _dio.get<dynamic>('/api/v1/orders/counts'),
+          OrderCounts.fromJson));
 
   @override
   Future<Order> createOrder({
@@ -440,6 +598,9 @@ class HttpBackend implements Backend {
           options: _idem()),
       Order.fromJson,
     );
+    _invalidate('orders');
+    _invalidate('order-counts');
+    _cache['order:${result.id}'] = result;
     _emit();
     return result;
   }
@@ -454,6 +615,8 @@ class HttpBackend implements Backend {
         () => _dio.patch<dynamic>('/api/v1/orders/$id',
             data: body, options: _idem()),
         Order.fromJson);
+    invalidateOrderCache(id);
+    _cache['order:$id'] = result;
     _emit();
     return result;
   }
@@ -465,6 +628,8 @@ class HttpBackend implements Backend {
           data: body ?? const {}, options: _idem()),
       Order.fromJson,
     );
+    invalidateOrderCache(id);
+    _cache['order:$id'] = result;
     _emit();
     return result;
   }
@@ -511,31 +676,37 @@ class HttpBackend implements Backend {
   Future<List<OrderRequest>> listRequests(
       {Set<RequestStatus>? statuses, Set<RequestKind>? kinds}) {
     final params = <String, dynamic>{};
-    if (statuses != null && statuses.isNotEmpty)
-      params['status'] = statuses.map((s) => s.wire).join(',');
-    if (kinds != null && kinds.isNotEmpty)
-      params['kind'] = kinds.map((k) => k.wire).join(',');
-    return _runList(
-        () => _dio.get<dynamic>('/api/v1/order-requests',
-            queryParameters: params),
-        OrderRequest.fromJson);
+    final statusKey = statuses?.map((s) => s.wire).toList() ?? <String>[];
+    final kindKey = kinds?.map((k) => k.wire).toList() ?? <String>[];
+    statusKey.sort();
+    kindKey.sort();
+    if (statusKey.isNotEmpty) params['status'] = statusKey.join(',');
+    if (kindKey.isNotEmpty) params['kind'] = kindKey.join(',');
+    return _cached(
+        'order-requests:${statusKey.join(',')}:${kindKey.join(',')}',
+        () => _runList(
+            () => _dio.get<dynamic>('/api/v1/order-requests',
+                queryParameters: params),
+            OrderRequest.fromJson));
   }
 
   @override
-  Future<OrderRequest> getRequest(int id) => _run(
-      () => _dio.get<dynamic>('/api/v1/order-requests/$id'),
-      OrderRequest.fromJson);
+  Future<OrderRequest> getRequest(int id) => _cached(
+      'order-request:$id',
+      () => _run(() => _dio.get<dynamic>('/api/v1/order-requests/$id'),
+          OrderRequest.fromJson));
 
   @override
-  Future<int> pendingRequestCount() async {
-    try {
-      final r = await _dio.get<dynamic>('/api/v1/order-requests/counts');
-      final data = r.data as Map<String, dynamic>;
-      return (data['pending'] as num?)?.toInt() ?? 0;
-    } on DioException catch (e) {
-      throw _asProblem(e);
-    }
-  }
+  Future<int> pendingRequestCount() =>
+      _cached('pending-request-count', () async {
+        try {
+          final r = await _dio.get<dynamic>('/api/v1/order-requests/counts');
+          final data = r.data as Map<String, dynamic>;
+          return (data['pending'] as num?)?.toInt() ?? 0;
+        } on DioException catch (e) {
+          throw _asProblem(e);
+        }
+      });
 
   @override
   Future<OrderRequest> createRequest({
@@ -554,6 +725,10 @@ class HttpBackend implements Backend {
           options: _idem()),
       OrderRequest.fromJson,
     );
+    _invalidate('order-requests');
+    _invalidate('pending-request-count');
+    _invalidate('orders');
+    _invalidate('order:$orderId');
     _emit();
     return result;
   }
@@ -565,6 +740,11 @@ class HttpBackend implements Backend {
           data: body ?? const {}, options: _idem()),
       OrderRequest.fromJson,
     );
+    _invalidate('order-requests');
+    _invalidate('order-request:$id');
+    _invalidate('pending-request-count');
+    _invalidate('orders');
+    _invalidate('order-counts');
     _emit();
     return result;
   }
@@ -592,6 +772,8 @@ class HttpBackend implements Backend {
     try {
       await _dio.post<dynamic>('/api/v1/conversations/$conversationId/messages',
           data: {...data, 'client_message_id': _uuid.v4()}, options: _idem());
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
       _emit();
     } on DioException catch (e) {
       throw _asProblem(e);
@@ -601,6 +783,7 @@ class HttpBackend implements Backend {
   Future<void> markChatRead(int conversationId) async {
     try {
       await _dio.post<dynamic>('/api/v1/conversations/$conversationId/read');
+      _invalidate('conversations');
     } on DioException catch (e) {
       throw _asProblem(e);
     }
@@ -613,6 +796,8 @@ class HttpBackend implements Backend {
           '/api/v1/conversations/$conversationId/messages/$messageId/$action',
           data: {if (text != null) 'text': text},
           options: _idem());
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
       _emit();
     } on DioException catch (e) {
       throw _asProblem(e);
@@ -620,25 +805,29 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<List<Conversation>> conversations() async {
-    try {
-      final r = await _dio.get<dynamic>('/api/v1/conversations');
-      final data = r.data as Map<String, dynamic>;
-      final list =
-          (data['results'] as List? ?? const []).cast<Map<String, dynamic>>();
-      return list.map(_convFromJson).toList();
-    } on DioException catch (e) {
-      throw _asProblem(e);
-    }
-  }
+  Future<List<Conversation>> conversations() =>
+      _cached('conversations', () async {
+        try {
+          final r = await _dio.get<dynamic>('/api/v1/conversations');
+          final data = r.data as Map<String, dynamic>;
+          final list = (data['results'] as List? ?? const [])
+              .cast<Map<String, dynamic>>();
+          return list.map(_convFromJson).toList();
+        } on DioException catch (e) {
+          throw _asProblem(e);
+        }
+      });
 
   @override
-  Future<ChatCallPlan> chatCallTarget(int conversationId) => _run(
-        () => _dio
-            .get<dynamic>('/api/v1/conversations/$conversationId/call-target'),
-        (data) => ChatCallPlan(
-          mode: data['mode'] as String? ?? 'zoiper',
-          phone: data['phone'] as String? ?? '',
+  Future<ChatCallPlan> chatCallTarget(int conversationId) => _cached(
+        'chat-call-target:$conversationId',
+        () => _run(
+          () => _dio.get<dynamic>(
+              '/api/v1/conversations/$conversationId/call-target'),
+          (data) => ChatCallPlan(
+            mode: data['mode'] as String? ?? 'zoiper',
+            phone: data['phone'] as String? ?? '',
+          ),
         ),
       );
 
@@ -684,18 +873,19 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<List<ChatMessage>> messagesFor(int conversationId) async {
-    try {
-      final r = await _dio
-          .get<dynamic>('/api/v1/conversations/$conversationId/messages');
-      final list =
-          ((r.data as Map<String, dynamic>)['results'] as List? ?? const [])
-              .cast<Map<String, dynamic>>();
-      return list.map(_msgFromJson).toList().reversed.toList();
-    } on DioException catch (e) {
-      throw _asProblem(e);
-    }
-  }
+  Future<List<ChatMessage>> messagesFor(int conversationId) =>
+      _cached('messages:$conversationId', () async {
+        try {
+          final r = await _dio
+              .get<dynamic>('/api/v1/conversations/$conversationId/messages');
+          final list =
+              ((r.data as Map<String, dynamic>)['results'] as List? ?? const [])
+                  .cast<Map<String, dynamic>>();
+          return list.map(_msgFromJson).toList().reversed.toList();
+        } on DioException catch (e) {
+          throw _asProblem(e);
+        }
+      });
 
   ChatMessage _msgFromJson(Map<String, dynamic> j) {
     DateTime ts;
@@ -753,6 +943,8 @@ class HttpBackend implements Backend {
             headers: {'Idempotency-Key': _uuid.v4()},
             contentType: 'multipart/form-data'),
       );
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
       _emit();
       return _msgFromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
@@ -782,6 +974,8 @@ class HttpBackend implements Backend {
             headers: {'Idempotency-Key': _uuid.v4()},
             contentType: 'multipart/form-data'),
       );
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
       _emit();
       return _msgFromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
@@ -807,6 +1001,9 @@ class HttpBackend implements Backend {
         },
         options: _idem(),
       );
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
+      _invalidate('chat-location:$conversationId');
       _emit();
       return _msgFromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
@@ -829,6 +1026,7 @@ class HttpBackend implements Backend {
         data: form,
         options: Options(contentType: 'multipart/form-data'),
       );
+      _invalidate('order-attachments:$orderId');
       return OrderAttachment.fromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _asProblem(e);
@@ -836,21 +1034,21 @@ class HttpBackend implements Backend {
   }
 
   /// Список вложений заказа.
-  Future<List<OrderAttachment>> orderAttachments(int orderId,
-      {String? kind}) async {
-    try {
-      final r = await _dio.get<dynamic>(
-        '/api/v1/orders/$orderId/attachments',
-        queryParameters: {if (kind != null) 'kind': kind},
-      );
-      final list =
-          ((r.data as Map<String, dynamic>)['results'] as List? ?? const [])
-              .cast<Map<String, dynamic>>();
-      return list.map(OrderAttachment.fromJson).toList();
-    } on DioException catch (e) {
-      throw _asProblem(e);
-    }
-  }
+  Future<List<OrderAttachment>> orderAttachments(int orderId, {String? kind}) =>
+      _cached('order-attachments:$orderId:${kind ?? ''}', () async {
+        try {
+          final r = await _dio.get<dynamic>(
+            '/api/v1/orders/$orderId/attachments',
+            queryParameters: {if (kind != null) 'kind': kind},
+          );
+          final list =
+              ((r.data as Map<String, dynamic>)['results'] as List? ?? const [])
+                  .cast<Map<String, dynamic>>();
+          return list.map(OrderAttachment.fromJson).toList();
+        } on DioException catch (e) {
+          throw _asProblem(e);
+        }
+      });
 
   /// Submit заказа с отчётом.
   Future<Order> submitWithReport(
@@ -862,8 +1060,11 @@ class HttpBackend implements Backend {
         options: _idem(),
       ),
       (data) {
+        invalidateOrderCache(orderId);
         _emit();
-        return Order.fromJson(data);
+        final order = Order.fromJson(data);
+        _cache['order:$orderId'] = order;
+        return order;
       },
     );
   }
@@ -883,6 +1084,8 @@ class HttpBackend implements Backend {
         },
         options: _idem(),
       );
+      _invalidate('messages:$conversationId');
+      _invalidate('conversations');
       _emit();
       return _msgFromJson(r.data as Map<String, dynamic>);
     } on DioException catch (e) {
