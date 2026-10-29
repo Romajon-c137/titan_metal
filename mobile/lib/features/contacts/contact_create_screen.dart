@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/data/backend.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/errors/problem.dart';
+import '../../design_system/tokens.dart';
 import '../../design_system/widgets/phone_field.dart';
 
 class ContactCreateScreen extends ConsumerStatefulWidget {
@@ -192,19 +193,49 @@ class _ContactCreateScreenState extends ConsumerState<ContactCreateScreen> {
                                     ] else if (_whatsAppAvailability ==
                                         WhatsAppAvailability.unavailable) ...[
                                       const SizedBox(height: 10),
-                                      Text('WhatsApp по этому номеру не найден',
-                                          style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .error,
-                                              fontWeight: FontWeight.w700))
+                                      Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 11),
+                                          decoration: BoxDecoration(
+                                              color: AppColors.dangerSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                  color: AppColors.danger)),
+                                          child: const Row(children: [
+                                            Icon(Icons.error_outline,
+                                                color: AppColors.danger),
+                                            SizedBox(width: 10),
+                                            Expanded(
+                                                child: Text(
+                                                    'WhatsApp по этому номеру не найден',
+                                                    style: TextStyle(
+                                                        color: AppColors.danger,
+                                                        fontWeight:
+                                                            FontWeight.w800)))
+                                          ]))
                                     ] else if (_whatsAppAvailability ==
                                         WhatsAppAvailability.available) ...[
                                       const SizedBox(height: 10),
-                                      Text('WhatsApp найден',
-                                          style: TextStyle(
-                                              color: Colors.green.shade700,
-                                              fontWeight: FontWeight.w700))
+                                      Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 11),
+                                          decoration: BoxDecoration(
+                                              color: AppColors.successSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                              border: Border.all(
+                                                  color: AppColors.success)),
+                                          child: const Row(children: [
+                                            Icon(Icons.check_circle_outline,
+                                                color: AppColors.success),
+                                            SizedBox(width: 10),
+                                            Text('WhatsApp найден',
+                                                style: TextStyle(
+                                                    color: AppColors.success,
+                                                    fontWeight:
+                                                        FontWeight.w800))
+                                          ]))
                                     ],
                                     const SizedBox(height: 16),
                                     if (_error != null) ...[

@@ -12,7 +12,7 @@ class _ChatsFixtureBackend extends FakeBackend {
         Conversation(
           id: 1,
           title: 'Тестовый диалог',
-          lastMessagePreview: 'Сообщение',
+          lastMessagePreview: '[call]',
           lastMessageAt: DateTime(2026, 10, 1, 12),
           unreadCount: 12,
           contactId: null,
@@ -34,6 +34,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Тестовый диалог'), findsOneWidget);
+    expect(find.text('Пропущенный звонок'), findsOneWidget);
     expect(find.text('12'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     await tester.tap(find.byTooltip('Поиск'));

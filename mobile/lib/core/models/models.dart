@@ -628,6 +628,7 @@ class ChatMessage {
     this.pollOptions = const [],
     this.canRetry = false,
     this.sendError,
+    this.sendErrorCode,
   });
   final int id;
   final String text;
@@ -654,6 +655,7 @@ class ChatMessage {
   final List<String> pollOptions;
   final bool canRetry;
   final String? sendError;
+  final String? sendErrorCode;
 
   bool get isMedia => mediaUrl != null;
   bool get isLocation => latitude != null && longitude != null;

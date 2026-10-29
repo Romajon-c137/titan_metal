@@ -515,10 +515,17 @@ class HttpBackend implements Backend {
 
   @override
   Future<Contact> saveContact(
-      {required int id, required String displayName, String note = ''}) async {
+      {required int id,
+      required String displayName,
+      String note = '',
+      String? phone}) async {
     final contact = await _run(
         () => _dio.patch<dynamic>('/api/v1/contacts/$id',
-            data: {'display_name': displayName, 'note': note},
+            data: {
+              'display_name': displayName,
+              'note': note,
+              if (phone != null) 'phone': phone,
+            },
             options: _idem()),
         Contact.fromJson);
     _invalidate('contacts');
@@ -561,6 +568,20 @@ class HttpBackend implements Backend {
       'order:$id',
       () =>
           _run(() => _dio.get<dynamic>('/api/v1/orders/$id'), Order.fromJson));
+
+  @override
+  Future<int> ensureOrderConversation(int id) async {
+    final conversationId = await _run(
+      () => _dio.post<dynamic>('/api/v1/orders/$id/conversation',
+          data: const {}, options: _idem()),
+      (json) => (json['conversation_id'] as num).toInt(),
+    );
+    invalidateOrderCache(id);
+    _invalidate('orders');
+    _invalidate('conversations');
+    _emit();
+    return conversationId;
+  }
 
   @override
   Future<OrderCounts> orderCounts() => _cached(
@@ -916,6 +937,7 @@ class HttpBackend implements Backend {
       canDelete: j['can_delete'] == true,
       canRetry: j['can_retry'] == true,
       sendError: j['send_error'] as String?,
+      sendErrorCode: j['send_error_code'] as String?,
       pollOptions: (j['poll_options'] as List? ?? const []).cast<String>(),
       actionState:
           (j['action_state'] as Map<String, dynamic>?)?['state'] as String?,

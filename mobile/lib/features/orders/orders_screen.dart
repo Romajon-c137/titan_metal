@@ -171,12 +171,39 @@ class _DistrictFilterState extends ConsumerState<_DistrictFilter> {
   }
 }
 
-class OrderCard extends StatelessWidget {
+class OrderCard extends ConsumerStatefulWidget {
   const OrderCard({super.key, required this.order});
   final Order order;
 
   @override
+  ConsumerState<OrderCard> createState() => _OrderCardState();
+}
+
+class _OrderCardState extends ConsumerState<OrderCard> {
+  bool _openingChat = false;
+
+  Future<void> _openChat() async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+    try {
+      final conversationId = widget.order.conversationId ??
+          await ref
+              .read(backendProvider)
+              .ensureOrderConversation(widget.order.id);
+      if (mounted) await context.push(AppRoutes.chat(conversationId));
+    } on Problem catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.userMessage)));
+      }
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final order = widget.order;
     final text = Theme.of(context).textTheme;
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadii.medium),
@@ -239,13 +266,17 @@ class OrderCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (order.conversationId != null)
-                      IconButton(
-                        onPressed: () =>
-                            context.push(AppRoutes.chat(order.conversationId!)),
-                        icon: const Icon(Icons.chat_bubble_outline),
-                        tooltip: 'Открыть чат',
-                      ),
+                    IconButton(
+                      onPressed: _openingChat ? null : _openChat,
+                      icon: _openingChat
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.chat_bubble_outline),
+                      tooltip: order.conversationId == null
+                          ? 'Написать клиенту'
+                          : 'Открыть чат',
+                    ),
                   ],
                 ),
               ],

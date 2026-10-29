@@ -73,7 +73,8 @@ class _ChatsState extends ConsumerState<ChatsScreen>
       'voice': 'Голосовое сообщение',
       'audio': 'Голосовое сообщение',
       'document': 'Документ',
-      'video': 'Видео'
+      'video': 'Видео',
+      'call': 'Пропущенный звонок',
     };
     for (final entry in types.entries) {
       if (value.startsWith('[${entry.key}]')) return entry.value;

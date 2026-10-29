@@ -152,7 +152,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('administrator enters final amount when approving',
+  testWidgets('administrator enters final amount when completing',
       (tester) async {
     final backend = ReviewBackend();
     await tester.runAsync(() => backend.login(
@@ -165,15 +165,15 @@ void main() {
             theme: buildLightTheme(),
             home: const OrderDetailsScreen(orderId: 15))));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Одобрить'));
-    await tester.tap(find.text('Одобрить'));
+    await tester.ensureVisible(find.text('Завершить заказ'));
+    await tester.tap(find.text('Завершить заказ'));
     await tester.pumpAndSettle();
-    expect(find.text('Одобрить заказ'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Одобрить'));
+    expect(find.text('Завершить заказ'), findsNWidgets(2));
+    await tester.tap(find.widgetWithText(FilledButton, 'Завершить'));
     await tester.pump();
     expect(find.text('Укажите окончательную сумму в сомах'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField), '18500');
-    await tester.tap(find.widgetWithText(FilledButton, 'Одобрить'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Завершить'));
     await tester.pumpAndSettle();
     expect(backend.approvedAmount, 18500);
     expect(tester.takeException(), isNull);

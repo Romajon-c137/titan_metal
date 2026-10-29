@@ -25,6 +25,7 @@ import '../../core/models/models.dart';
 import '../../core/errors/problem.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
+import '../../design_system/widgets/phone_field.dart';
 part 'chat_composer_actions.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -55,11 +56,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String _avatarUrl = '';
   String _connectionState = '';
   int? _lastMessageId;
+  int? _contactId;
   bool _showNewMessages = false;
   bool _contactBusy = false, _callBusy = false;
   bool _isGroup = false;
   ChatMessage? _reply;
   String? _voicePath;
+  final Set<int> _handledRecipientErrors = {};
+  bool _recipientErrorDialogOpen = false;
 
   @override
   void initState() {
@@ -75,10 +79,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           !_sending &&
           !_recording) {
         _load(force: true);
-        _loadTitle();
+        _loadTitle(force: true);
       }
     });
-    _loadTitle();
+    _loadTitle(force: true);
     _loadDialTarget();
   }
 
@@ -97,12 +101,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  void _loadTitle() {
-    ref.read(backendProvider).conversations().then((list) {
+  void _loadTitle({bool force = false}) {
+    final backend = ref.read(backendProvider);
+    if (force && backend is HttpBackend) {
+      backend.invalidateConversationsCache();
+    }
+    backend.conversations().then((list) {
       for (final c in list) {
         if (c.id == widget.conversationId && mounted)
           setState(() {
             _title = c.title;
+            _contactId = c.contactId;
             _isGroup = c.isGroup;
             _phone = c.phone;
             _connectionState = c.connectionState;
@@ -194,8 +203,101 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _sendStatusPoll?.cancel();
         _sendStatusPoll = null;
       }
+      _handleRecipientErrors(messages);
     }).catchError((Object _) {});
     setState(() {});
+  }
+
+  void _handleRecipientErrors(List<ChatMessage> messages) {
+    if (_recipientErrorDialogOpen) return;
+    ChatMessage? failed;
+    for (final message in messages.reversed) {
+      if (message.sendErrorCode == 'recipient_not_registered' &&
+          !_handledRecipientErrors.contains(message.id)) {
+        failed = message;
+        break;
+      }
+    }
+    if (failed == null) return;
+    _handledRecipientErrors.add(failed.id);
+    _recipientErrorDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final canEdit =
+          ref.read(sessionControllerProvider).isAdmin && _contactId != null;
+      final changeNumber = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          icon: const Icon(Icons.error_outline),
+          title: const Text('Номер не зарегистрирован в WhatsApp'),
+          content: Text(canEdit
+              ? 'Wazzup отклонил первое сообщение. Проверьте номер клиента и измените его при необходимости.'
+              : 'Wazzup отклонил первое сообщение. Попросите администратора проверить номер клиента.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Закрыть')),
+            if (canEdit)
+              FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Изменить номер')),
+          ],
+        ),
+      );
+      _recipientErrorDialogOpen = false;
+      if (changeNumber == true && mounted) await _editContactPhone();
+    });
+  }
+
+  Future<void> _editContactPhone() async {
+    final contactId = _contactId;
+    if (contactId == null) return;
+    try {
+      final backend = ref.read(backendProvider);
+      final contact = await backend.getContact(contactId);
+      if (!mounted) return;
+      final controller =
+          TextEditingController(text: contact.primaryPhone ?? _phone);
+      final formKey = GlobalKey<FormState>();
+      final phone = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Изменить номер WhatsApp'),
+          content: Form(
+            key: formKey,
+            child: PhoneField(
+                controller: controller, label: 'Новый номер WhatsApp'),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Отмена')),
+            FilledButton(
+                onPressed: () {
+                  if (formKey.currentState!.validate()) {
+                    Navigator.pop(dialogContext, controller.text.trim());
+                  }
+                },
+                child: const Text('Сохранить')),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (phone == null || !mounted) return;
+      await backend.saveContact(
+          id: contact.id,
+          displayName: contact.displayName,
+          note: contact.note,
+          phone: phone);
+      if (!mounted) return;
+      _notice('Номер клиента изменён');
+      _loadTitle();
+      _loadDialTarget();
+    } on Problem catch (error) {
+      if (mounted) _notice(error.userMessage);
+    } catch (_) {
+      if (mounted) _notice('Не удалось изменить номер. Попробуйте ещё раз.');
+    }
   }
 
   void _refreshAfterSend() {

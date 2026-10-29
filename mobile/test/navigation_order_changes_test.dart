@@ -82,7 +82,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.reopened, isTrue);
     expect(find.text('Изменить'), findsOneWidget);
-    expect(find.text('Одобрить'), findsOneWidget);
+    expect(find.text('Завершить заказ'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(tester.takeException(), isNull);
   });

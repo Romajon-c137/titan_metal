@@ -55,7 +55,10 @@ abstract class Backend {
   Future<Contact> getContact(int id);
   Future<Contact> contactFromChat(int conversationId);
   Future<Contact> saveContact(
-      {required int id, required String displayName, String note = ''});
+      {required int id,
+      required String displayName,
+      String note = '',
+      String? phone});
   Future<List<Employee>> employees({String? query, MasterGroup? workGroup});
 
   // ---- calls
@@ -75,6 +78,7 @@ abstract class Backend {
       int? contactId,
       bool onlyMine = false});
   Future<Order> getOrder(int id);
+  Future<int> ensureOrderConversation(int id);
   Future<OrderCounts> orderCounts();
   Future<Order> createOrder({
     required String title,

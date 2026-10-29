@@ -622,6 +622,10 @@ paths:
               properties:
                 display_name: { type: string, minLength: 1, maxLength: 120 }
                 note: { type: string, maxLength: 2000 }
+                phone:
+                  type: string
+                  maxLength: 32
+                  description: Новый основной номер. Связанный ещё не начатый чат продолжит работу с этим номером.
       responses:
         '200':
           description: Сохранённое имя имеет приоритет над именем профиля WhatsApp
@@ -745,6 +749,34 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+
+  /api/v1/orders/{id}/conversation:
+    post:
+      tags: [orders, chats]
+      operationId: ensureOrderConversation
+      description: |
+        Возвращает существующий личный чат клиента или создаёт его по основному
+        номеру контакта и привязывает к заказу. Доступно admin и исполнителю
+        своего заказа с access=full. Наличие номера в WhatsApp проверяется при
+        первой фактической отправке провайдером.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Чат готов к открытию
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation_id]
+                properties:
+                  conversation_id: { type: integer, format: int64 }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
 
   /api/v1/orders/{id}/take:
     post:
@@ -1003,7 +1035,7 @@ paths:
     post:
       tags: [orders]
       operationId: approveOrder
-      description: Только admin. Указывает окончательную сумму, review → completed.
+      description: Только admin. Указывает окончательную сумму, in_progress/review → completed.
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1014,7 +1046,7 @@ paths:
             schema: { $ref: '#/components/schemas/ApproveBody' }
       responses:
         '200':
-          description: Одобрен
+          description: Завершён
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
@@ -1197,6 +1229,9 @@ components:
         can_delete: { type: boolean }
         can_retry: { type: boolean }
         send_error: { type: [string, 'null'] }
+        send_error_code:
+          type: [string, 'null']
+          enum: [not_authorized, recipient_not_registered, send_failed, outcome_unknown, null]
         action_state:
           type: [object, 'null']
           properties:

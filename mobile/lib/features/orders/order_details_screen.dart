@@ -31,6 +31,7 @@ class OrderDetailsScreen extends ConsumerStatefulWidget {
 
 class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
   Future<Order>? _future;
+  bool _openingChat = false;
 
   @override
   void initState() {
@@ -61,6 +62,25 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.userMessage)));
+    }
+  }
+
+  Future<void> _openChat(Order order) async {
+    if (_openingChat) return;
+    setState(() => _openingChat = true);
+    try {
+      final conversationId = order.conversationId ??
+          await ref.read(backendProvider).ensureOrderConversation(order.id);
+      if (!mounted) return;
+      await context.push(AppRoutes.chat(conversationId));
+      if (mounted && order.conversationId == null) _load(force: true);
+    } on Problem catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.userMessage)));
+      }
+    } finally {
+      if (mounted) setState(() => _openingChat = false);
     }
   }
 
@@ -99,7 +119,7 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
             id: order.id,
             finalAmount: finalAmount,
           ),
-      successMessage: 'Заказ одобрен',
+      successMessage: 'Заказ завершён',
     );
   }
 
@@ -175,7 +195,10 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
                           _Header(order: order),
                           const SizedBox(height: AppSpacing.l),
                           if (order.isFull)
-                            _FullBody(order: order)
+                            _FullBody(
+                                order: order,
+                                chatBusy: _openingChat,
+                                onOpenChat: () => _openChat(order))
                           else
                             _LimitedBody(order: order),
                           const SizedBox(height: AppSpacing.xl),
@@ -366,8 +389,11 @@ class _LimitedBody extends StatelessWidget {
 }
 
 class _FullBody extends ConsumerWidget {
-  const _FullBody({required this.order});
+  const _FullBody(
+      {required this.order, required this.chatBusy, required this.onOpenChat});
   final Order order;
+  final bool chatBusy;
+  final VoidCallback onOpenChat;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
@@ -393,12 +419,17 @@ class _FullBody extends ConsumerWidget {
                     ? () =>
                         context.push(AppRoutes.contactEdit(order.contact!.id))
                     : null),
-            if (order.conversationId != null)
+            if (order.contact != null)
               OutlinedButton.icon(
-                  onPressed: () =>
-                      context.push(AppRoutes.chat(order.conversationId!)),
-                  icon: const Icon(Icons.chat_bubble_outline),
-                  label: const Text('Открыть чат')),
+                  onPressed: chatBusy ? null : onOpenChat,
+                  icon: chatBusy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.chat_bubble_outline),
+                  label: Text(order.conversationId == null
+                      ? 'Написать клиенту'
+                      : 'Открыть чат')),
           ])),
       _DetailSection(
           title: 'Что нужно сделать',
@@ -556,8 +587,11 @@ class _ActionsBar extends StatelessWidget {
         case OrderAction.approve:
           children.add(FilledButton.icon(
               onPressed: onApprove,
+              style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.success,
+                  foregroundColor: Colors.white),
               icon: const Icon(Icons.check_circle_outline),
-              label: const Text('Одобрить')));
+              label: const Text('Завершить заказ')));
         case OrderAction.returnOrder:
           children.add(OutlinedButton.icon(
               onPressed: onReturn,
@@ -639,7 +673,7 @@ class _ApproveDialogState extends State<_ApproveDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Одобрить заказ'),
+      title: const Text('Завершить заказ'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -657,7 +691,7 @@ class _ApproveDialogState extends State<_ApproveDialog> {
         TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Отмена')),
-        FilledButton(onPressed: _submit, child: const Text('Одобрить')),
+        FilledButton(onPressed: _submit, child: const Text('Завершить')),
       ],
     );
   }

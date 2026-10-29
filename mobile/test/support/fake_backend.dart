@@ -78,13 +78,23 @@ class FakeBackend implements Backend {
       _conversations.firstWhere((c) => c.id == conversationId).contactId!);
   @override
   Future<Contact> saveContact(
-      {required int id, required String displayName, String note = ''}) async {
+      {required int id,
+      required String displayName,
+      String note = '',
+      String? phone}) async {
     final old = await getContact(id);
     final updated = Contact(
         id: id,
         displayName: displayName,
         note: note,
-        phones: old.phones,
+        phones: phone == null
+            ? old.phones
+            : [
+                ContactPhone(
+                    e164: phone,
+                    isPrimary: true,
+                    hasWhatsappChat: old.conversationId != null)
+              ],
         createdAt: old.createdAt);
     _contacts[_contacts.indexWhere((c) => c.id == id)] = updated;
     _emit();
@@ -738,6 +748,32 @@ class FakeBackend implements Backend {
     final u = _currentUser!;
     final o = _orderById(id);
     return _serialize(o, u);
+  }
+
+  @override
+  Future<int> ensureOrderConversation(int id) async {
+    final order = await getOrder(id);
+    if (order.conversationId != null) return order.conversationId!;
+    final contact = order.contact;
+    if (contact == null) throw StateError('contact_not_available');
+    final existing = _conversations
+        .where((conversation) => conversation.contactId == contact.id)
+        .firstOrNull;
+    if (existing != null) return existing.id;
+    final conversationId = _conversations.isEmpty
+        ? 1
+        : _conversations.map((conversation) => conversation.id).reduce(max) + 1;
+    _conversations.add(Conversation(
+      id: conversationId,
+      title: contact.displayName,
+      phone: contact.primaryPhone ?? '',
+      lastMessagePreview: '',
+      lastMessageAt: null,
+      unreadCount: 0,
+      contactId: contact.id,
+    ));
+    _messages[conversationId] = [];
+    return conversationId;
   }
 
   Future<OrderCounts> orderCounts() async {
