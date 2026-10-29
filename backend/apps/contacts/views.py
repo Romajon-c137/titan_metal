@@ -1,3 +1,4 @@
+from django.conf import settings
 from rest_framework.generics import get_object_or_404
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -79,12 +80,15 @@ class WhatsAppCheckView(APIView):
             return Response(
                 {"phone": phone, "status": "unknown", "exists_whatsapp": None}
             )
-        if instance.provider != WhatsAppInstance.GREEN_API:
-            # Wazzup does not expose a synchronous WhatsApp-number lookup.
-            return Response(
-                {"phone": phone, "status": "unknown", "exists_whatsapp": None}
-            )
-        creds = get_credentials(instance.id_instance)
+        # Wazzup has no non-destructive number lookup. Keep messaging on
+        # Wazzup, but use the separately configured Green API service account
+        # exclusively for checkWhatsapp.
+        check_instance_id = (
+            instance.id_instance
+            if instance.provider == WhatsAppInstance.GREEN_API
+            else settings.GREEN_API_OTP_INSTANCE
+        )
+        creds = get_credentials(check_instance_id)
         if creds is None:
             return Response(
                 {"phone": phone, "status": "unknown", "exists_whatsapp": None}

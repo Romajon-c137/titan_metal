@@ -1,4 +1,6 @@
-from django.test import TestCase
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from apps.accounts.models import Organization, User
@@ -67,6 +69,33 @@ class ContactWorkflowTests(TestCase):
         self.assertEqual(conversation.wa_chat_id, "996555123456@c.us")
         self.assertEqual(conversation.title, "Новый клиент")
         self.assertEqual(contact.phones.get().wa_chat_id, conversation.wa_chat_id)
+
+    @override_settings(GREEN_API_OTP_INSTANCE="GREENCHECKER")
+    @patch.dict(
+        "os.environ",
+        {
+            "GREEN_API_INSTANCE_GREENCHECKER_TOKEN": "secret",
+            "GREEN_API_INSTANCE_GREENCHECKER_URL": "https://green.invalid",
+        },
+    )
+    @patch("apps.contacts.views.GreenApiClient.check_whatsapp", return_value=True)
+    def test_wazzup_uses_green_service_account_for_number_check(self, check_whatsapp):
+        self.instance.provider = WhatsAppInstance.WAZZUP
+        self.instance.save(update_fields=["provider"])
+        client = APIClient()
+        client.force_authenticate(self.actor)
+
+        response = client.post(
+            "/api/v1/contacts/check-whatsapp",
+            {"phone": "+996550998609"},
+            format="json",
+            secure=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "available")
+        self.assertIs(response.data["exists_whatsapp"], True)
+        check_whatsapp.assert_called_once_with(phone="+996550998609")
 
     def test_manual_name_survives_new_whatsapp_profile_name(self):
         contact = contact_from_chat(actor=self.actor, conversation_id=self.conv.id)
