@@ -55,5 +55,11 @@ class ContactBriefSerializer(serializers.Serializer):
 
 
 class ContactUpdateSerializer(serializers.Serializer):
-    display_name = serializers.CharField(max_length=120)
-    note = serializers.CharField(max_length=2000, allow_blank=True, required=False, default="")
+    display_name = serializers.CharField(max_length=120, required=False)
+    note = serializers.CharField(max_length=2000, allow_blank=True, required=False)
+    phone = serializers.CharField(max_length=32, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Укажите хотя бы одно поле")
+        return attrs

@@ -214,6 +214,27 @@ class ChatFeaturesTests(TestCase):
         self.assertEqual(self.msg.status, "failed")
         task.retry.assert_not_called()
 
+    def test_wazzup_bad_contact_is_exposed_as_recipient_not_registered(self):
+        from apps.whatsapp.tasks import _handle_error
+        from apps.whatsapp.wazzup import WazzupError
+
+        task = Mock(max_retries=3)
+        task.request.retries = 0
+        _handle_error(
+            task,
+            self.msg,
+            WazzupError(
+                "rejected", status_code=400, body={"error": {"code": "BAD_CONTACT"}}
+            ),
+        )
+        self.msg.refresh_from_db()
+        self.assertEqual(self.msg.status, "failed")
+        self.assertEqual(self.msg.payload["send_error_code"], "recipient_not_registered")
+        self.assertEqual(
+            MessageSerializer(self.msg).data["send_error_code"],
+            "recipient_not_registered",
+        )
+
     def test_early_receipt_is_replayed_after_send_response(self):
         from apps.whatsapp.models import InboundWebhook
         from apps.whatsapp.tasks import _finalize

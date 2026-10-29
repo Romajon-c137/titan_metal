@@ -341,6 +341,7 @@ def request_message_action(
                 )
             payload = dict(msg.payload or {})
             payload.pop("send_error", None)
+            payload.pop("send_error_code", None)
             if msg.provider_message_id:
                 payload["previous_provider_message_id"] = msg.provider_message_id
             msg.payload = payload

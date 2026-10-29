@@ -357,6 +357,52 @@ class CompletionWorkflowTests(TestCase):
         self.assertEqual(order.transitions.latest("id").changes, {"final_amount": 12500})
         self.assertEqual(pending_count(self.admin), 0)
 
+    def test_admin_can_approve_in_progress_order(self):
+        self.assertIn("approve", serialize_order(self.admin, self.order)["allowed_actions"])
+        order = services.approve_order(
+            actor=self.admin, order_id=self.order.id, final_amount=7700
+        )
+        self.assertEqual(order.status, "completed")
+        self.assertEqual(order.final_amount, 7700)
+        self.assertIsNotNone(order.completed_at)
+
+    def test_conversation_endpoint_requires_auth_and_is_idempotent(self):
+        from rest_framework.test import APIClient
+        from apps.conversations.models import Message
+
+        self.order.conversation = None
+        self.order.save(update_fields=["conversation_id", "updated_at"])
+        url = f"/api/v1/orders/{self.order.id}/conversation"
+        anonymous = APIClient().post(url, {}, format="json", secure=True)
+        self.assertEqual(anonymous.status_code, 401)
+
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        message_count = Message.objects.count()
+        first = client.post(
+            url,
+            {},
+            format="json",
+            secure=True,
+            HTTP_IDEMPOTENCY_KEY="00000000-0000-4000-8000-000000000001",
+        )
+        second = client.post(
+            url,
+            {},
+            format="json",
+            secure=True,
+            HTTP_IDEMPOTENCY_KEY="00000000-0000-4000-8000-000000000002",
+        )
+        self.assertEqual(first.status_code, 200, str(first.data))
+        self.assertEqual(second.status_code, 200, str(second.data))
+        self.assertEqual(first.data, {"conversation_id": self.chat.id})
+        self.assertEqual(second.data, first.data)
+        self.order.refresh_from_db()
+        self.chat.refresh_from_db()
+        self.assertEqual(self.order.conversation_id, self.chat.id)
+        self.assertEqual(self.chat.contact_id, self.contact.id)
+        self.assertEqual(Message.objects.count(), message_count)
+
     def test_invalid_report_id_cannot_bypass_photo_requirement(self):
         self.report.delete()
         with self.assertRaises(ValidationFailed):

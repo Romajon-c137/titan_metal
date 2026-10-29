@@ -20,7 +20,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     OrderAction.ASSIGN: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS}),
     OrderAction.UNASSIGN: frozenset({OrderStatus.IN_PROGRESS}),
     OrderAction.SUBMIT: frozenset({OrderStatus.IN_PROGRESS}),
-    OrderAction.APPROVE: frozenset({OrderStatus.REVIEW}),
+    OrderAction.APPROVE: frozenset({OrderStatus.IN_PROGRESS, OrderStatus.REVIEW}),
     OrderAction.RETURN: frozenset({OrderStatus.REVIEW, OrderStatus.COMPLETED}),
     OrderAction.CANCEL: frozenset({OrderStatus.NEW, OrderStatus.IN_PROGRESS, OrderStatus.REVIEW}),
 }
@@ -108,8 +108,10 @@ def allowed_actions(
             actions.append(OrderAction.ASSIGN)
         if order.status in TRANSITIONS[OrderAction.UNASSIGN]:
             actions.append(OrderAction.UNASSIGN)
+        if order.status in TRANSITIONS[OrderAction.APPROVE]:
+            actions.append(OrderAction.APPROVE)
         if order.status == OrderStatus.REVIEW:
-            actions += [OrderAction.APPROVE, OrderAction.RETURN]
+            actions.append(OrderAction.RETURN)
         if order.status == OrderStatus.COMPLETED:
             actions.append(OrderAction.RETURN)
         if order.status in TRANSITIONS[OrderAction.CANCEL]:

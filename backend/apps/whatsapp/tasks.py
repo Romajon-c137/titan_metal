@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from .client import GreenApiClient, GreenApiError
 from .config import get_credentials, get_wazzup_credentials
-from .handlers import dispatch
+from .handlers import dispatch, is_bad_contact_error
 from .models import InboundWebhook, WhatsAppInstance
 from .wazzup import WazzupClient, WazzupError
 
@@ -300,6 +300,7 @@ def send_structured_task(self, message_id: int) -> None:
 
 
 def _handle_error(self, msg, exc):
+    recipient_not_registered = is_bad_contact_error(getattr(exc, "body", None))
     msg.payload = {
         **(msg.payload or {}),
         "send_error": "not_authorized"
@@ -307,6 +308,11 @@ def _handle_error(self, msg, exc):
         else "outcome_unknown"
         if exc.ambiguous
         else "send_failed",
+        **(
+            {"send_error_code": "recipient_not_registered"}
+            if recipient_not_registered
+            else {}
+        ),
     }
     if exc.retryable:
         if self.request.retries >= self.max_retries:

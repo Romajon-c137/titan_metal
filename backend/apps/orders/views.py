@@ -83,6 +83,15 @@ class OrderDetailView(APIView):
         return Response(serialize_order(request.user, order))
 
 
+class OrderConversationView(APIView):
+    @idempotent
+    def post(self, request: Request, pk: int) -> Response:
+        conversation_id = services.ensure_order_conversation(
+            actor=request.user, order_id=pk
+        )
+        return Response({"conversation_id": conversation_id})
+
+
 class OrderCountsView(APIView):
     def get(self, request: Request) -> Response:
         return Response(order_counts(request.user))

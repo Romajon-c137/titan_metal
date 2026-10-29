@@ -77,7 +77,14 @@ def create_contact(
 
 
 @transaction.atomic
-def update_contact(*, actor: User, contact_id: int, display_name: str, note: str = "") -> Contact:
+def update_contact(
+    *,
+    actor: User,
+    contact_id: int,
+    display_name: str | None = None,
+    note: str | None = None,
+    phone: str | None = None,
+) -> Contact:
     if not actor.is_admin:
         raise Forbidden()
     contact = (
@@ -87,13 +94,57 @@ def update_contact(*, actor: User, contact_id: int, display_name: str, note: str
     )
     if contact is None:
         raise NotFound()
-    contact.display_name = display_name.strip()
-    contact.note = note.strip()
+    if display_name is not None:
+        contact.display_name = display_name.strip()
+    if note is not None:
+        contact.note = note.strip()
     contact.created_by = actor  # A manually saved name has priority over WhatsApp profile names.
     contact.save(update_fields=["display_name", "note", "created_by", "updated_at"])
     from apps.conversations.models import Conversation
 
     Conversation.objects.filter(contact=contact).update(title=contact.display_name)
+    if phone is not None:
+        e164 = normalize_phone(phone)
+        duplicate = ContactPhone.objects.filter(
+            organization_id=actor.organization_id, e164=e164
+        ).exclude(contact=contact).first()
+        if duplicate:
+            raise Conflict(
+                code="contact_phone_exists",
+                title="Такой номер уже есть в контактах",
+                meta={"contact_id": duplicate.contact_id},
+            )
+        primary = (
+            ContactPhone.objects.select_for_update()
+            .filter(contact=contact, is_primary=True)
+            .first()
+        )
+        if primary is None:
+            primary = ContactPhone(
+                organization_id=actor.organization_id,
+                contact=contact,
+                is_primary=True,
+            )
+        new_chat_id = to_wa_chat_id(e164)
+        conversations = list(
+            Conversation.objects.select_for_update().filter(contact=contact, kind="private")
+        )
+        for conversation in conversations:
+            collision = Conversation.objects.filter(
+                instance_id=conversation.instance_id, wa_chat_id=new_chat_id
+            ).exclude(pk=conversation.pk).exists()
+            if collision:
+                raise Conflict(
+                    code="conversation_phone_exists",
+                    title="Для нового номера уже существует другой чат",
+                )
+        for conversation in conversations:
+            if conversation.wa_chat_id != new_chat_id:
+                conversation.wa_chat_id = new_chat_id
+                conversation.save(update_fields=["wa_chat_id", "updated_at"])
+        primary.e164 = e164
+        primary.wa_chat_id = new_chat_id if conversations else None
+        primary.save()
     return contact
 
 

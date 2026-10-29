@@ -53,6 +53,7 @@ class MessageSerializer(serializers.ModelSerializer):
     call_status = serializers.SerializerMethodField()
     can_retry = serializers.SerializerMethodField()
     send_error = serializers.SerializerMethodField()
+    send_error_code = serializers.SerializerMethodField()
     quoted_text = serializers.SerializerMethodField()
     action_state = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
@@ -100,6 +101,7 @@ class MessageSerializer(serializers.ModelSerializer):
             "poll_options",
             "can_retry",
             "send_error",
+            "send_error_code",
         )
 
     def get_call_status(self, obj: Message) -> str | None:
@@ -131,6 +133,9 @@ class MessageSerializer(serializers.ModelSerializer):
             "send_failed": "Не удалось отправить. Можно повторить",
             "outcome_unknown": "Результат отправки неизвестен. Не отправляйте повторно",
         }.get((obj.payload or {}).get("send_error"))
+
+    def get_send_error_code(self, obj: Message) -> str | None:
+        return (obj.payload or {}).get("send_error_code")
 
     def get_can_edit(self, obj: Message) -> bool:
         return (

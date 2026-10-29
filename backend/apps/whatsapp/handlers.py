@@ -23,6 +23,17 @@ log = logging.getLogger(__name__)
 STATUS_ORDER = ["pending", "sending", "sent", "delivered", "read", "unknown", "failed"]
 
 
+def is_bad_contact_error(value: Any) -> bool:
+    """Recognize Wazzup's BAD_CONTACT across immediate and webhook payload shapes."""
+    if isinstance(value, dict):
+        return any(is_bad_contact_error(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(is_bad_contact_error(item) for item in value)
+    if isinstance(value, str):
+        return value.strip().lower().replace("-", "_") == "bad_contact"
+    return False
+
+
 def dispatch(webhook: InboundWebhook) -> str:
     """Возвращает финальный статус InboundWebhook (processed/ignored)."""
     if webhook.instance.provider == WhatsAppInstance.WAZZUP:
@@ -44,7 +55,11 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
     event = body.get("wazzup_event")
     data = body.get("data", {})
     if event == "status":
-        _status(instance, {"idMessage": data.get("messageId"), "status": "failed" if data.get("status") == "error" else data.get("status")})
+        _status(instance, {
+            "idMessage": data.get("messageId"),
+            "status": "failed" if data.get("status") == "error" else data.get("status"),
+            "error": data.get("error") or data.get("reason"),
+        })
         return InboundWebhook.PROCESSED
     if event == "channel":
         _state_instance_changed(instance, {"state": data.get("state")})
@@ -110,7 +125,11 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
     }
     _incoming_message(instance, normalized)
     if data.get("status") not in {None, "inbound"}:
-        _status(instance, {"idMessage": data["messageId"], "status": "failed" if data["status"] == "error" else data["status"]})
+        _status(instance, {
+            "idMessage": data["messageId"],
+            "status": "failed" if data["status"] == "error" else data["status"],
+            "error": data.get("error") or data.get("reason"),
+        })
     return InboundWebhook.PROCESSED
 
 
@@ -383,7 +402,7 @@ def _status(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
         ).first()
         if msg is None:
             return
-        _bump_status(msg, status)
+        _bump_status(msg, status, error=body.get("error") or body.get("reason"))
 
 
 def _state_instance_changed(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
@@ -402,7 +421,7 @@ def _state_instance_changed(instance: WhatsAppInstance, body: dict[str, Any]) ->
     cache.set(f"whatsapp:state:{instance.pk}", state, 15)
 
 
-def _bump_status(msg, new_status: str) -> None:
+def _bump_status(msg, new_status: str, *, error=None) -> None:
     ranks = {
         "pending": 0,
         "sending": 1,
@@ -420,7 +439,15 @@ def _bump_status(msg, new_status: str) -> None:
     elif ranks[new_status] <= ranks.get(msg.status, 0):
         return
     msg.status = new_status
-    msg.save(update_fields=["status", "updated_at"])
+    update_fields = ["status", "updated_at"]
+    if new_status == "failed" and is_bad_contact_error(error):
+        msg.payload = {
+            **(msg.payload or {}),
+            "send_error": "send_failed",
+            "send_error_code": "recipient_not_registered",
+        }
+        update_fields.append("payload")
+    msg.save(update_fields=update_fields)
     emit(
         organization_id=msg.organization_id,
         type="message.updated",

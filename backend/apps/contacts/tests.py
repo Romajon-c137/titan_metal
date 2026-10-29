@@ -124,6 +124,27 @@ class ContactWorkflowTests(TestCase):
         contact.refresh_from_db()
         self.assertEqual(contact.note, "Замер стекла")
 
+    def test_patch_phone_updates_primary_phone_and_private_chat_address(self):
+        contact = contact_from_chat(actor=self.actor, conversation_id=self.conv.id)
+        client = APIClient()
+        client.force_authenticate(self.actor)
+
+        response = client.patch(
+            f"/api/v1/contacts/{contact.id}",
+            {"phone": "+996555777888"},
+            format="json",
+            secure=True,
+            HTTP_IDEMPOTENCY_KEY="00000000-0000-4000-8000-000000000003",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        contact.refresh_from_db()
+        self.conv.refresh_from_db()
+        primary = contact.phones.get(is_primary=True)
+        self.assertEqual(primary.e164, "+996555777888")
+        self.assertEqual(primary.wa_chat_id, "996555777888@c.us")
+        self.assertEqual(self.conv.wa_chat_id, "996555777888@c.us")
+
     def test_other_organization_cannot_edit_contact(self):
         contact = contact_from_chat(actor=self.actor, conversation_id=self.conv.id)
         other_org = Organization.objects.create(name="Other", slug="other-contact")

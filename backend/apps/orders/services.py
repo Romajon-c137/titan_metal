@@ -700,6 +700,79 @@ def approve_order(*, actor: User, order_id: int, final_amount: int, comment: str
         return _apply_approve(order, actor, final_amount=final_amount, comment=comment)
 
 
+@transaction.atomic
+def ensure_order_conversation(*, actor: User, order_id: int) -> int:
+    """Find or create the order contact's private chat without sending anything."""
+    order = _lock_order(actor, order_id)
+    if policy.access_level(actor, order) != "full":
+        raise Forbidden(code="full_access_required", title="Нужен полный доступ к заказу")
+    if order.conversation_id is not None:
+        return order.conversation_id
+
+    from apps.contacts.models import ContactPhone
+    from apps.conversations.models import Conversation
+    from apps.core.phones import to_wa_chat_id
+    from apps.whatsapp.models import WhatsAppInstance
+
+    phone = (
+        ContactPhone.objects.select_for_update()
+        .filter(contact_id=order.contact_id, is_primary=True)
+        .first()
+    )
+    if phone is None:
+        raise ValidationFailed(
+            {"contact": [{"code": "phone_required", "message": "У клиента нет основного номера"}]}
+        )
+    instance = (
+        WhatsAppInstance.objects.filter(
+            organization_id=order.organization_id, is_active=True
+        )
+        .order_by("id")
+        .first()
+    )
+    if instance is None:
+        raise ValidationFailed(
+            {"conversation": [{"code": "not_configured", "message": "WhatsApp не подключён"}]}
+        )
+
+    chat_id = to_wa_chat_id(phone.e164)
+    conversation, _ = Conversation.objects.select_for_update().get_or_create(
+        instance=instance,
+        wa_chat_id=chat_id,
+        defaults={
+            "organization_id": order.organization_id,
+            "kind": "private",
+            "contact_id": order.contact_id,
+            "title": order.contact.display_name,
+        },
+    )
+    if conversation.kind != "private":
+        raise Conflict(code="invalid_conversation", title="Номер связан не с личным диалогом")
+    changed_fields = []
+    if conversation.contact_id != order.contact_id:
+        conversation.contact_id = order.contact_id
+        changed_fields.append("contact")
+    if conversation.title != order.contact.display_name:
+        conversation.title = order.contact.display_name
+        changed_fields.append("title")
+    if changed_fields:
+        conversation.save(update_fields=[*changed_fields, "updated_at"])
+    if phone.wa_chat_id != chat_id:
+        phone.wa_chat_id = chat_id
+        phone.save(update_fields=["wa_chat_id"])
+
+    order.conversation_id = conversation.id
+    order.version += 1
+    order.save(update_fields=["conversation_id", "version", "updated_at"])
+    emit(
+        organization_id=order.organization_id,
+        type="order.updated",
+        data={"order_id": order.id, "status": order.status, "version": order.version},
+        to_all=True,
+    )
+    return conversation.id
+
+
 def return_order(*, actor: User, order_id: int, reason: str, to_pool: bool) -> Order:
     with transaction.atomic():
         order = _lock_order(actor, order_id)

@@ -114,3 +114,32 @@ class WazzupWebhookTests(TestCase):
         dispatch(webhook)
         message.refresh_from_db()
         self.assertEqual(message.status, "read")
+
+    def test_bad_contact_status_marks_recipient_as_not_registered(self):
+        conversation = Conversation.objects.create(
+            organization=self.org, instance=self.instance, wa_chat_id="996700000002@c.us"
+        )
+        message = Message.objects.create(
+            organization=self.org,
+            conversation=conversation,
+            direction=Message.OUT,
+            provider_message_id="bad-contact-message",
+            status="sent",
+        )
+        webhook = InboundWebhook.objects.create(
+            instance=self.instance,
+            type_webhook="wazzup.status",
+            dedupe_key="b" * 64,
+            payload={
+                "wazzup_event": "status",
+                "data": {
+                    "messageId": "bad-contact-message",
+                    "status": "failed",
+                    "error": {"code": "BAD_CONTACT"},
+                },
+            },
+        )
+        dispatch(webhook)
+        message.refresh_from_db()
+        self.assertEqual(message.status, "failed")
+        self.assertEqual(message.payload["send_error_code"], "recipient_not_registered")
