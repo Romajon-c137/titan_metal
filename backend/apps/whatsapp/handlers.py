@@ -58,7 +58,7 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
         _status(instance, {
             "idMessage": data.get("messageId"),
             "status": "failed" if data.get("status") == "error" else data.get("status"),
-            "error": data.get("error") or data.get("reason"),
+            "error": data,
         })
         return InboundWebhook.PROCESSED
     if event == "channel":
@@ -128,7 +128,7 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
         _status(instance, {
             "idMessage": data["messageId"],
             "status": "failed" if data["status"] == "error" else data["status"],
-            "error": data.get("error") or data.get("reason"),
+            "error": data,
         })
     return InboundWebhook.PROCESSED
 
@@ -433,14 +433,24 @@ def _bump_status(msg, new_status: str, *, error=None) -> None:
     }
     if new_status not in {"sent", "delivered", "read", "failed"}:
         return
+    bad_contact = new_status == "failed" and is_bad_contact_error(error)
     if new_status == "failed":
+        if msg.status == "failed" and bad_contact:
+            if (msg.payload or {}).get("send_error_code") != "recipient_not_registered":
+                msg.payload = {
+                    **(msg.payload or {}),
+                    "send_error": "send_failed",
+                    "send_error_code": "recipient_not_registered",
+                }
+                msg.save(update_fields=["payload", "updated_at"])
+            return
         if msg.status in {"delivered", "read", "failed"}:
             return
     elif ranks[new_status] <= ranks.get(msg.status, 0):
         return
     msg.status = new_status
     update_fields = ["status", "updated_at"]
-    if new_status == "failed" and is_bad_contact_error(error):
+    if bad_contact:
         msg.payload = {
             **(msg.payload or {}),
             "send_error": "send_failed",
