@@ -39,7 +39,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
     _tabs = TabController(
         length: _statuses.length,
         vsync: this,
-        initialIndex: ref.read(sessionControllerProvider).isAdmin ? 0 : 1);
+        initialIndex: 0);
   }
 
   @override

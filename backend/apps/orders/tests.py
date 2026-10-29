@@ -42,10 +42,8 @@ class EmployeeAccessTests(TestCase):
             conversation_id=self.chat.id,
         )
 
-    def test_chat_is_shared_while_contact_access_follows_active_order(self):
-        self.assertEqual(
-            list(visible_conversations(self.employee).values_list("id", flat=True)), [self.chat.id]
-        )
+    def test_chat_and_contact_access_follow_active_order(self):
+        self.assertFalse(visible_conversations(self.employee).exists())
         self.assertFalse(visible_contacts(self.employee).exists())
         services.take_order(actor=self.employee, order_id=self.order.id)
         self.assertEqual(
@@ -60,9 +58,7 @@ class EmployeeAccessTests(TestCase):
         )
         self.order.status = "review"
         self.order.save()
-        self.assertEqual(
-            list(visible_conversations(self.employee).values_list("id", flat=True)), [self.chat.id]
-        )
+        self.assertFalse(visible_conversations(self.employee).exists())
         self.assertFalse(visible_contacts(self.employee).exists())
         self.assertIsNone(serialize_order(self.employee, self.order)["conversation_id"])
         self.assertEqual(serialize_order(self.admin, self.order)["conversation_id"], self.chat.id)
