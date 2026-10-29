@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def enqueue_callback(*, extension: str, phone: str) -> str:
     call_id = uuid.uuid4().hex
     filename = f"crm-{call_id}.call"
     temp_path = temporary / filename
+    staging_path = outgoing / f".{filename}.tmp"
     outgoing_path = outgoing / filename
     content = "\n".join(
         (
@@ -49,8 +51,18 @@ def enqueue_callback(*, extension: str, phone: str) -> str:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp_path, outgoing_path)
+        # PBX_TMP_SPOOL and PBX_OUTGOING_SPOOL may be separate Docker mounts.
+        # Copy to a non-.call staging file on the target filesystem first,
+        # then publish atomically so Asterisk never reads a partial call file.
+        with temp_path.open("rb") as source, staging_path.open("xb") as target:
+            shutil.copyfileobj(source, target)
+            target.flush()
+            os.fsync(target.fileno())
+        staging_path.chmod(0o660)
+        os.replace(staging_path, outgoing_path)
+        temp_path.unlink()
     except Exception:
         temp_path.unlink(missing_ok=True)
+        staging_path.unlink(missing_ok=True)
         raise
     return call_id

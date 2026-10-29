@@ -8,6 +8,7 @@ from apps.accounts.models import Organization, User
 from apps.contacts.services import create_contact
 
 from .models import Call
+from .click_to_call import enqueue_callback
 from .services import import_cdr_rows, normalize_client_phone
 
 
@@ -68,6 +69,25 @@ class CallImportTests(TestCase):
         self.assertEqual(normalize_client_phone("0550 939 366"), "996550939366")
         self.assertEqual(normalize_client_phone("550939366"), "996550939366")
         self.assertEqual(normalize_client_phone("+996550939366"), "996550939366")
+
+    def test_callback_is_published_atomically_on_outgoing_filesystem(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            temporary = root / "temporary"
+            outgoing = root / "outgoing"
+            temporary.mkdir()
+            outgoing.mkdir()
+            with override_settings(
+                PBX_TMP_SPOOL=temporary, PBX_OUTGOING_SPOOL=outgoing
+            ):
+                call_id = enqueue_callback(extension="202", phone="+996550939366")
+
+            call_file = outgoing / f"crm-{call_id}.call"
+            self.assertTrue(call_file.exists())
+            self.assertIn("Channel: PJSIP/202", call_file.read_text())
+            self.assertIn("Extension: 996550939366", call_file.read_text())
+            self.assertEqual(list(temporary.iterdir()), [])
+            self.assertEqual(list(outgoing.glob("*.tmp")), [])
 
     def test_linked_rows_become_one_call_and_resync_is_idempotent(self):
         contact = create_contact(
