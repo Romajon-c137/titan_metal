@@ -90,6 +90,12 @@ class ConversationListView(APIView):
         )
 
 
+class ConversationDetailView(APIView):
+    def delete(self, request: Request, pk: int) -> Response:
+        services.archive_conversation(actor=request.user, conversation_id=pk)
+        return Response(status=204)
+
+
 class ChatMediaView(APIView):
     permission_classes = (AllowAny,)
     authentication_classes = ()

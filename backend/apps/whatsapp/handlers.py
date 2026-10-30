@@ -281,6 +281,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
         if not created:
             return
 
+        conv.is_archived = False
         preview = (text or f"[{msg.type}]")[:200]
         if not conv.last_message_at or (ts and ts >= conv.last_message_at):
             conv.last_message_at = ts
@@ -305,6 +306,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
                 "contact",
                 "title",
                 "avatar_url",
+                "is_archived",
             ]
         )
 

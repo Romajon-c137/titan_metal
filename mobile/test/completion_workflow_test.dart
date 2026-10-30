@@ -3,6 +3,7 @@ import 'package:custom_messenger/core/data/http_backend.dart';
 import 'package:custom_messenger/core/models/models.dart';
 import 'package:custom_messenger/core/session/token_storage.dart';
 import 'package:custom_messenger/design_system/theme.dart';
+import 'package:custom_messenger/design_system/widgets/client_avatar.dart';
 import 'package:custom_messenger/features/orders/orders_screen.dart';
 import 'package:custom_messenger/features/orders/order_details_screen.dart';
 import 'package:custom_messenger/features/orders/submit_report_screen.dart';
@@ -26,6 +27,24 @@ Order fixture({int? finalAmount}) => Order.fromJson({
       'assignee': {'id': 2, 'full_name': 'Исполнитель'},
       'allowed_actions': ['approve', 'return'],
       'final_amount': finalAmount,
+    });
+
+Order fullOrderFixture() => Order.fromJson({
+      'id': 16,
+      'number': 1048,
+      'status': 'in_progress',
+      'access': 'full',
+      'title': 'Монтаж окон',
+      'district': {'id': 1, 'name': 'Ош'},
+      'version': 2,
+      'created_at': '2026-10-02T08:00:00Z',
+      'contact': {
+        'id': 7,
+        'display_name': 'Алексей Миронов',
+        'primary_phone': '+996555430820',
+      },
+      'assignee': {'id': 2, 'full_name': 'Исполнитель'},
+      'allowed_actions': <String>[],
     });
 
 class ReportBackend extends HttpBackend {
@@ -80,6 +99,18 @@ class ReviewBackend extends FakeBackend {
   }
 }
 
+class InProgressBackend extends FakeBackend {
+  @override
+  Future<List<Order>> listOrders(
+          {Set<OrderStatus>? statuses,
+          int? districtId,
+          int? contactId,
+          bool onlyMine = false}) async =>
+      statuses?.contains(OrderStatus.inProgress) == true
+          ? [fullOrderFixture()]
+          : [];
+}
+
 void main() {
   testWidgets('order card shows assigned master', (tester) async {
     await tester.pumpWidget(
@@ -89,7 +120,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('employee orders opens in progress by default', (tester) async {
+  testWidgets('order card uses compact title, number and client layout',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: OrderCard(order: fullOrderFixture()))));
+
+    expect(find.text('Монтаж окон'), findsOneWidget);
+    expect(find.text('#1048'), findsOneWidget);
+    expect(find.textContaining('Заказ #'), findsNothing);
+    expect(find.byType(ClientAvatar), findsNothing);
+
+    final clientName = tester.widget<Text>(find.text('Алексей Миронов'));
+    final clientPhone = tester.widget<Text>(find.text('+996555430820'));
+    expect(
+        clientName.style!.fontSize, greaterThan(clientPhone.style!.fontSize!));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('administrator can filter in-progress orders by master',
+      (tester) async {
+    final backend = InProgressBackend();
+    await tester.runAsync(() => backend.login(
+        phone: '+996700000001',
+        password: 'admin1234',
+        deviceId: 'demo-device'));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [backendProvider.overrideWithValue(backend)],
+        child: const MaterialApp(home: OrdersScreen())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('В работе'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Все мастера'), findsOneWidget);
+    expect(find.text('Исполнитель'), findsOneWidget);
+    await tester.tap(find.text('Исполнитель'));
+    await tester.pumpAndSettle();
+    expect(find.text('Мастер: Исполнитель'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('employee orders opens new orders by default', (tester) async {
     final backend = FakeBackend();
     await tester.runAsync(() => backend.login(
         phone: '+996700000002',
@@ -99,7 +170,7 @@ void main() {
         overrides: [backendProvider.overrideWithValue(backend)],
         child: const MaterialApp(home: OrdersScreen())));
     await tester.pumpAndSettle();
-    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 0);
     expect(tester.takeException(), isNull);
   });
 

@@ -16,9 +16,16 @@ from apps.whatsapp.models import WhatsAppInstance
 from apps.whatsapp.tasks import _prepare_send, message_action_task
 
 from .models import Conversation, Message
-from .selectors import messages_for
+from .selectors import conversation_list, messages_for
 from .serializers import ConversationSerializer, MessageSerializer
-from .services import chat_media_path, mark_read, request_message_action, send_structured, send_text
+from .services import (
+    archive_conversation,
+    chat_media_path,
+    mark_read,
+    request_message_action,
+    send_structured,
+    send_text,
+)
 
 
 class ChatFeaturesTests(TestCase):
@@ -136,6 +143,7 @@ class ChatFeaturesTests(TestCase):
 
         self.conv.last_message_at = timezone.now()
         self.conv.last_message_preview = "Latest"
+        self.conv.is_archived = True
         self.conv.save()
         _incoming_message(
             self.instance,
@@ -151,10 +159,36 @@ class ChatFeaturesTests(TestCase):
             },
         )
         self.conv.refresh_from_db()
+        self.assertFalse(self.conv.is_archived)
         self.assertEqual(self.conv.last_message_preview, "Latest")
         self.assertEqual(
             messages_for(self.actor, self.conv.id).last().provider_message_id, "old-in"
         )
+
+    def test_archive_hides_chat_without_deleting_history(self):
+        from rest_framework.test import APIClient
+
+        message_count = self.conv.messages.count()
+        client = APIClient()
+        client.force_authenticate(self.actor)
+
+        response = client.delete(f"/api/v1/conversations/{self.conv.id}", secure=True)
+
+        self.assertEqual(response.status_code, 204)
+        self.conv.refresh_from_db()
+        self.assertTrue(self.conv.is_archived)
+        self.assertEqual(self.conv.messages.count(), message_count)
+        self.assertFalse(conversation_list(self.actor).filter(pk=self.conv.id).exists())
+
+    def test_only_admin_can_archive_chat(self):
+        employee = User.objects.create(
+            organization=self.org,
+            phone="+996700000099",
+            role="employee",
+        )
+
+        with self.assertRaises(Forbidden):
+            archive_conversation(actor=employee, conversation_id=self.conv.id)
 
     @patch("apps.whatsapp.tasks.send_message_task.delay")
     def test_manual_retry_enqueues_once_and_preserves_message(self, enqueue):

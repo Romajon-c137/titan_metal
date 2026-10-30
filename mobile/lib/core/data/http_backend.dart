@@ -840,6 +840,17 @@ class HttpBackend implements Backend {
       });
 
   @override
+  Future<void> archiveConversation(int conversationId) async {
+    try {
+      await _dio.delete<dynamic>('/api/v1/conversations/$conversationId');
+      _invalidate('conversations');
+      _emit();
+    } on DioException catch (error) {
+      throw _asProblem(error);
+    }
+  }
+
+  @override
   Future<ChatCallPlan> chatCallTarget(int conversationId) => _cached(
         'chat-call-target:$conversationId',
         () => _run(

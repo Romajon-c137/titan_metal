@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    ConversationDetailView,
     ConversationLocationView,
     ConversationCallTargetView,
     ConversationContactView,
@@ -10,6 +11,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("<int:pk>", ConversationDetailView.as_view(), name="conversation-detail"),
     path("<int:pk>/call-target", ConversationCallTargetView.as_view(), name="conversation-call-target"),
     path("<int:pk>/location", ConversationLocationView.as_view(), name="conversation-location"),
     path("<int:pk>/contact", ConversationContactView.as_view(), name="conversation-contact"),

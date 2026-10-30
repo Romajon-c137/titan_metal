@@ -237,6 +237,17 @@ paths:
                 type: object
                 properties:
                   results: { type: array, items: { $ref: '#/components/schemas/Conversation' } }
+  /api/v1/conversations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [chats]
+      operationId: archiveConversation
+      description: Только admin. Мягко удаляет чат из общего списка; история сообщений сохраняется. Новый входящий диалог автоматически возвращает чат в список.
+      responses:
+        '204': { description: Чат убран из списка }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /api/v1/conversations/{id}/messages:
     parameters:
       - $ref: '#/components/parameters/Id'

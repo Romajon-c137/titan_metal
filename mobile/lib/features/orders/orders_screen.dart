@@ -9,7 +9,6 @@ import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
-import '../../design_system/widgets/client_avatar.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/status_badge.dart';
@@ -31,6 +30,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
     OrderStatus.completed
   ];
   int? _districtFilter;
+  int? _masterFilter;
   final _futures = <OrderStatus, Future<List<Order>>>{};
 
   @override
@@ -94,28 +94,113 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                       statuses: {status},
                       districtId: onlyNewTab ? _districtFilter : null)),
               builder: (ctx, snap) {
-                if (snap.connectionState != ConnectionState.done)
+                if (snap.connectionState != ConnectionState.done) {
                   return const AppLoader();
-                if (snap.hasError)
+                }
+                if (snap.hasError) {
                   return AppErrorView(
                       message: snap.error is Problem
                           ? (snap.error as Problem).userMessage
                           : 'Не удалось загрузить заказы');
-                final list = snap.data ?? const [];
-                return list.isEmpty
-                    ? EmptyState(title: 'В разделе «${status.label}» пусто')
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.l, vertical: AppSpacing.m),
-                        itemCount: list.length,
-                        separatorBuilder: (_, __) =>
-                            const SizedBox(height: AppSpacing.m),
-                        itemBuilder: (_, i) => OrderCard(order: list[i]),
-                      );
+                }
+                final allOrders = snap.data ?? const <Order>[];
+                final showMasterFilter = session.isAdmin &&
+                    status == OrderStatus.inProgress &&
+                    allOrders.isNotEmpty;
+                final availableMasterIds = allOrders
+                    .map((order) => order.assignee?.id)
+                    .whereType<int>()
+                    .toSet();
+                final selectedMaster =
+                    availableMasterIds.contains(_masterFilter)
+                        ? _masterFilter
+                        : null;
+                final list = selectedMaster == null
+                    ? allOrders
+                    : allOrders
+                        .where((order) => order.assignee?.id == selectedMaster)
+                        .toList();
+
+                if (!showMasterFilter && allOrders.isEmpty) {
+                  return EmptyState(title: 'В разделе «${status.label}» пусто');
+                }
+
+                return Column(
+                  children: [
+                    if (showMasterFilter)
+                      _MasterFilter(
+                        orders: allOrders,
+                        selected: selectedMaster,
+                        onChanged: (value) =>
+                            setState(() => _masterFilter = value),
+                      ),
+                    Expanded(
+                      child: list.isEmpty
+                          ? const EmptyState(
+                              title: 'У этого мастера нет заказов в работе')
+                          : ListView.separated(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.l,
+                                  vertical: AppSpacing.m),
+                              itemCount: list.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: AppSpacing.m),
+                              itemBuilder: (_, i) => OrderCard(order: list[i]),
+                            ),
+                    ),
+                  ],
+                );
               },
             )),
           ]);
         }).toList(),
+      ),
+    );
+  }
+}
+
+class _MasterFilter extends StatelessWidget {
+  const _MasterFilter({
+    required this.orders,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final List<Order> orders;
+  final int? selected;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final masters = <int, String>{};
+    for (final order in orders) {
+      final assignee = order.assignee;
+      if (assignee != null) masters[assignee.id] = assignee.fullName;
+    }
+    final sortedMasters = masters.entries.toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.l, vertical: AppSpacing.s),
+      child: Row(
+        children: [
+          ChoiceChip(
+            label: const Text('Все мастера'),
+            selected: selected == null,
+            onSelected: (_) => onChanged(null),
+          ),
+          const SizedBox(width: 8),
+          ...sortedMasters.map((master) => Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(master.value),
+                  selected: selected == master.key,
+                  onSelected: (_) => onChanged(master.key),
+                ),
+              )),
+        ],
       ),
     );
   }
@@ -210,7 +295,7 @@ class _OrderCardState extends ConsumerState<OrderCard> {
       onTap: () => context.push(AppRoutes.orderDetails(order.id)),
       child: Card(
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.l),
+          padding: const EdgeInsets.all(AppSpacing.m),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -218,10 +303,18 @@ class _OrderCardState extends ConsumerState<OrderCard> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Заказ #${order.number} · ${order.title}',
+                      order.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: text.titleMedium,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.s),
+                  Text(
+                    '#${order.number}',
+                    style: text.bodySmall?.copyWith(
+                      color: AppColors.inkSecondary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   if (order.isExtra == true)
@@ -248,18 +341,12 @@ class _OrderCardState extends ConsumerState<OrderCard> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    ClientAvatar(
-                      displayName: order.contact!.displayName,
-                      avatarUrl: order.contact!.avatarUrl,
-                      radius: 14,
-                    ),
-                    const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(order.contact!.displayName,
-                              style: text.titleSmall),
+                              style: text.titleMedium),
                           if (order.contact!.primaryPhone != null)
                             Text(order.contact!.primaryPhone!,
                                 style: text.bodySmall),
@@ -281,15 +368,27 @@ class _OrderCardState extends ConsumerState<OrderCard> {
                 ),
               ],
               if (order.assignee != null) ...[
-                const SizedBox(height: 10),
-                Row(children: [
-                  const Icon(Icons.engineering_outlined,
-                      size: 18, color: AppColors.inkSecondary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text('Мастер: ${order.assignee!.fullName}',
-                          style: text.bodyMedium)),
-                ]),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? AppColors.primary.withOpacity(0.14)
+                        : AppColors.primarySoft.withOpacity(0.7),
+                    borderRadius: BorderRadius.circular(AppRadii.small),
+                  ),
+                  child: Row(children: [
+                    const Icon(Icons.engineering_outlined,
+                        size: 18, color: AppColors.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text('Мастер: ${order.assignee!.fullName}',
+                            style: text.bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600))),
+                  ]),
+                ),
               ],
               if (order.pendingRequestKinds != null &&
                   order.pendingRequestKinds!.isNotEmpty) ...[

@@ -44,7 +44,19 @@ class Problem implements Exception {
   final Map<String, List<FieldError>>? errors;
   final Map<String, dynamic>? meta;
 
-  String get userMessage => detail ?? title;
+  String get userMessage {
+    final explanation = detail?.trim();
+    if (explanation != null && explanation.isNotEmpty) return explanation;
+    final fieldErrors = errors;
+    if (fieldErrors != null) {
+      for (final messages in fieldErrors.values) {
+        if (messages.isNotEmpty && messages.first.message.trim().isNotEmpty) {
+          return messages.first.message;
+        }
+      }
+    }
+    return title;
+  }
 
   bool get isConflict => status == 409;
   bool get isValidation => status == 422;

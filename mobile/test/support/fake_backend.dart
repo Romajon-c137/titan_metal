@@ -1481,6 +1481,17 @@ class FakeBackend implements Backend {
         .toList();
   }
 
+  @override
+  Future<void> archiveConversation(int conversationId) async {
+    await _delay();
+    if (requireMe().role != Role.admin) {
+      throw Problem.local(
+          code: 'forbidden_role', title: 'Только администратор', status: 403);
+    }
+    _conversations.removeWhere((chat) => chat.id == conversationId);
+    _emit();
+  }
+
   Future<List<ChatMessage>> messagesFor(int conversationId) async {
     await _delay();
     return List.of(_messages[conversationId] ?? const []);

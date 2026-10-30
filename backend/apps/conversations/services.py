@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.core.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from apps.realtime.services import emit
 
 from .models import Conversation, Message
 from .policy import can_send
@@ -294,6 +295,23 @@ def mark_read(*, actor: User, conversation_id: int) -> None:
     )
 
 
+def archive_conversation(*, actor: User, conversation_id: int) -> None:
+    if not actor.is_admin:
+        raise Forbidden(code="forbidden_role", title="Только администратор")
+    conv = _get_conversation(actor, conversation_id)
+    if conv.is_archived:
+        return
+    conv.is_archived = True
+    conv.unread_count = 0
+    conv.save(update_fields=["is_archived", "unread_count", "updated_at"])
+    emit(
+        organization_id=actor.organization_id,
+        type="conversation.updated",
+        data={"conversation_id": conv.id},
+        to_all=True,
+    )
+
+
 def chat_media_path(*, conversation_id: int, filename: str, token: str) -> Path:
     try:
         claims = signing.loads(token, salt="chat-media", max_age=600)
@@ -423,7 +441,10 @@ def request_message_action(
 def _bump_conversation(conv: Conversation, preview: str) -> None:
     conv.last_message_at = timezone.now()
     conv.last_message_preview = preview
-    conv.save(update_fields=["last_message_at", "last_message_preview", "updated_at"])
+    conv.is_archived = False
+    conv.save(
+        update_fields=["last_message_at", "last_message_preview", "is_archived", "updated_at"]
+    )
 
 
 def _guess_kind(mime: str) -> str:

@@ -30,6 +30,7 @@ def conversation_list(user: User) -> QuerySet:
     )
     return (
         visible_conversations(user)
+        .filter(is_archived=False)
         .select_related("contact", "instance")
         .annotate(verified_peer_name=Subquery(peer), latest_order_status=Subquery(latest_order))
         .order_by("-last_message_at", "-id")

@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/data/http_backend.dart';
+import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
+import '../../core/session/session_controller.dart';
 import 'chat_screen.dart';
 import 'order_status_avatar.dart';
 
@@ -90,12 +92,47 @@ class _ChatsState extends ConsumerState<ChatsScreen>
     return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _archiveChat(Conversation chat) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Удалить чат из списка?'),
+        content: Text(
+            '«${chat.title}» пропадёт из списка. Вся история сообщений сохранится.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Отмена')),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Удалить из списка')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref.read(backendProvider).archiveConversation(chat.id);
+      if (!mounted) return;
+      setState(() => _chats.removeWhere((item) => item.id == chat.id));
+      if (widget.conversationId == chat.id) context.go('/chats');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Чат удалён из списка')));
+    } on Problem catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.userMessage)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(backendChangesProvider, (_, next) {
       if (next.hasValue && _active) _load();
     });
     final wide = MediaQuery.sizeOf(context).width >= 850;
+    final isAdmin = ref.watch(sessionControllerProvider).isAdmin;
     final theme = ThemeData.light().copyWith(
       scaffoldBackgroundColor: Colors.white,
       colorScheme: ColorScheme.fromSeed(
@@ -186,6 +223,8 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                               onTap: () => wide
                                   ? context.go('/chats/${c.id}')
                                   : context.push('/chats/${c.id}'),
+                              onLongPress:
+                                  isAdmin ? () => _archiveChat(c) : null,
                               child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 16),

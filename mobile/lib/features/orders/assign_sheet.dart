@@ -26,8 +26,9 @@ class AssignSheet extends ConsumerWidget {
           future:
               ref.watch(backendProvider).employees(workGroup: order.workGroup),
           builder: (_, snap) {
-            if (snap.connectionState != ConnectionState.done)
+            if (snap.connectionState != ConnectionState.done) {
               return const AppLoader();
+            }
             final list = snap.data ?? const [];
             if (list.isEmpty) return const EmptyState(title: 'Нет сотрудников');
             return ListView.separated(
@@ -74,7 +75,8 @@ class AssignSheet extends ConsumerWidget {
                           label: 'Свободен',
                           tone: BadgeTone.success,
                           dense: true),
-                  onTap: () => Navigator.of(context).pop(e.id),
+                  onTap:
+                      e.isBusy ? null : () => Navigator.of(context).pop(e.id),
                 );
               },
             );
