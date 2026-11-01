@@ -17,6 +17,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --python /usr/local/bin/python3
 COPY . .
+RUN mkdir -p /app/media /app/staticfiles \
+    && chown -R app:app /app/media /app/staticfiles
 ENV PATH="/app/.venv/bin:$PATH"
 
 # ---- development image (with dev deps + reload) ---------------------

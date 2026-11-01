@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -243,7 +242,6 @@ class _MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<_MainShell>
     with WidgetsBindingObserver {
-  Timer? _refresh;
   SessionState get session => widget.session;
   String get location => widget.location;
   Widget get child => widget.child;
@@ -252,16 +250,10 @@ class _MainShellState extends ConsumerState<_MainShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refresh = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        ref.invalidate(pendingNotificationsProvider);
-      }
-    });
   }
 
   @override
   void dispose() {
-    _refresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

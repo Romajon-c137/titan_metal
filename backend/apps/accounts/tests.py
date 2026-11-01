@@ -35,7 +35,13 @@ class AdministrationTests(TestCase):
         )
 
     def patch(self, path, data):
-        return self.client.patch("/api/v1/administration/" + path, data, format="json", secure=True)
+        return self.client.patch(
+            "/api/v1/administration/" + path,
+            data,
+            format="json",
+            secure=True,
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
 
     def test_employee_has_no_administration_access(self):
         self.client.force_authenticate(self.employee)

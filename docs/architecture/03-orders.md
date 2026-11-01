@@ -15,6 +15,7 @@
    │                    │   ▼                                             ▼
    │  unassign (admin)  in_progress ◄──┐ assign (передача, admin)     cancelled
    │◄───────────────────┤  │  ▲  └─────┘                                  ▲
+   │                    │  └──────── approve (admin) ───────────────► completed
    │                       │  │ return to_pool=false (admin)              │
    │            submit     │  │ (исполнитель свободен)                    │
    │          (assignee)   ▼  │                                           │
@@ -37,12 +38,16 @@
 | `assign` | `in_progress` | `in_progress` | admin | `assignee_id` (≠ текущему) | смена `assignee`, `taken_at = now`; pending-запросы → `expired` |
 | `unassign` | `in_progress` | `new` | admin | `reason` | `assignee = null`, `taken_at = null`, `is_extra = false`, `last_return_reason`; pending-запросы → `expired` |
 | `submit` | `in_progress` | `review` | assignee | `comment?` | `submitted_at` |
-| `approve` | `review` | `completed` | admin | `comment?` | `completed_at`; pending-запросы → `expired` |
+| `approve` | `in_progress`, `review` | `completed` | admin | `final_amount`, `comment?` | `completed_at`; pending-запросы → `expired` |
 | `return` | `review` | `in_progress` | admin | `reason`, `to_pool=false` | `last_return_reason`, `submitted_at = null` |
 | `return` | `review` | `new` | admin | `reason`, `to_pool=true` | `assignee = null`, `taken_at = null`, `submitted_at = null`, `is_extra = false`, `last_return_reason`; pending-запросы → `expired` |
 | `cancel` | `new`, `in_progress`, `review` | `cancelled` | admin | `reason` | `cancelled_at`; pending-запросы → `expired` |
 
 `completed` и `cancelled` — конечные состояния. Любой другой переход → `409 invalid_transition`.
+
+Администратор намеренно может завершить заказ прямо из `in_progress`. Это аварийный
+сценарий на случай отсутствия исполнителя или незакрытого им заказа; фотоотчёт и переход
+через `review` в этом сценарии не обязательны. Переход фиксируется в журнале действий.
 
 ### Почему у `return` два режима
 Активным считается только заказ в статусе `in_progress`. По макету, пока заказ на проверке, исполнитель может брать следующий. Поэтому:

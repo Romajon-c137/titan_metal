@@ -147,6 +147,7 @@ class CompanyView(AdminView):
     def get(self, request):
         return Response(company_data(request.user.organization))
 
+    @idempotent
     @transaction.atomic
     def patch(self, request):
         payload = CompanyInput(data=request.data, partial=True)
@@ -272,6 +273,7 @@ class TeamDetailView(AdminView):
             raise NotFound()
         return Response(user_data(user))
 
+    @idempotent
     @transaction.atomic
     def patch(self, request, pk):
         payload = StaffInput(data=request.data, partial=True)
@@ -280,6 +282,7 @@ class TeamDetailView(AdminView):
 
 
 class TeamRevokeView(AdminView):
+    @idempotent
     @transaction.atomic
     def post(self, request, pk):
         user = (
@@ -325,6 +328,7 @@ class DistrictsView(AdminView):
 
 
 class DistrictDetailView(AdminView):
+    @idempotent
     @transaction.atomic
     def patch(self, request, pk):
         payload = DistrictInput(data=request.data, partial=True)

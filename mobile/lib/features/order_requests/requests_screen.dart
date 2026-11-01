@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -24,45 +23,28 @@ class RequestsScreen extends ConsumerStatefulWidget {
 
 class _RequestsScreenState extends ConsumerState<RequestsScreen> {
   RequestStatus? _filter = RequestStatus.pending;
-  Timer? _refresh;
   Future<List<Object>>? _future;
-  bool _loading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _refresh = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (mounted &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
-          ModalRoute.of(context)?.isCurrent != false &&
-          !_loading) {
-        setState(() => _future = null);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _refresh?.cancel();
-    super.dispose();
-  }
 
   Future<List<Object>> _load(bool admin) async {
     final backend = ref.read(backendProvider);
-    _loading = true;
-    try {
-      final results = await Future.wait<Object>([
-        backend.listRequests(statuses: _filter == null ? null : {_filter!}),
-        if (admin && (_filter == null || _filter == RequestStatus.pending))
-          backend.listOrders(statuses: {OrderStatus.review}),
-      ]);
-      return [
-        if (results.length > 1) ...(results[1] as List<Order>),
-        ...(results[0] as List<OrderRequest>),
-      ];
-    } finally {
-      _loading = false;
-    }
+    final results = await Future.wait<Object>([
+      backend.listRequests(statuses: _filter == null ? null : {_filter!}),
+      if (admin && (_filter == null || _filter == RequestStatus.pending))
+        backend.listOrders(statuses: {OrderStatus.review}),
+    ]);
+    return [
+      if (results.length > 1) ...(results[1] as List<Order>),
+      ...(results[0] as List<OrderRequest>),
+    ];
+  }
+
+  Future<void> _refreshNow(bool admin) async {
+    final backend = ref.read(backendProvider);
+    backend.invalidateCache('requests:');
+    backend.invalidateCache('orders:');
+    final future = _load(admin);
+    setState(() => _future = future);
+    await future;
   }
 
   @override
@@ -108,35 +90,43 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
           ),
         ),
       ),
-      body: FutureBuilder<List<Object>>(
-        future: _future ??= _load(session.isAdmin),
-        builder: (_, snap) {
-          if (!snap.hasData && snap.connectionState != ConnectionState.done)
-            return const AppLoader();
-          if (snap.hasError)
-            return AppErrorView(
-                message: snap.error is Problem
-                    ? (snap.error as Problem).userMessage
-                    : 'Не удалось загрузить запросы');
-          final list = snap.data ?? const [];
-          if (list.isEmpty) {
-            return EmptyState(
-              title: session.isAdmin
-                  ? 'Нет запросов и заказов на проверке'
-                  : 'У вас нет запросов',
-              subtitle: 'Запросы отправляются из карточки заказа',
+      body: RefreshIndicator(
+        onRefresh: () => _refreshNow(session.isAdmin),
+        child: FutureBuilder<List<Object>>(
+          future: _future ??= _load(session.isAdmin),
+          builder: (_, snap) {
+            if (!snap.hasData && snap.connectionState != ConnectionState.done)
+              return const AppLoader();
+            if (snap.hasError)
+              return AppErrorView(
+                  message: snap.error is Problem
+                      ? (snap.error as Problem).userMessage
+                      : 'Не удалось загрузить запросы');
+            final list = snap.data ?? const [];
+            if (list.isEmpty) {
+              return ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  EmptyState(
+                    title: session.isAdmin
+                        ? 'Нет запросов и заказов на проверке'
+                        : 'У вас нет запросов',
+                    subtitle: 'Запросы отправляются из карточки заказа',
+                  ),
+                ],
+              );
+            }
+            return ListView.separated(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.l, vertical: AppSpacing.m),
+              itemCount: list.length,
+              separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.m),
+              itemBuilder: (_, i) => list[i] is Order
+                  ? ReviewOrderCard(order: list[i] as Order)
+                  : RequestCard(request: list[i] as OrderRequest),
             );
-          }
-          return ListView.separated(
-            padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.l, vertical: AppSpacing.m),
-            itemCount: list.length,
-            separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.m),
-            itemBuilder: (_, i) => list[i] is Order
-                ? ReviewOrderCard(order: list[i] as Order)
-                : RequestCard(request: list[i] as OrderRequest),
-          );
-        },
+          },
+        ),
       ),
     );
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,9 @@ import 'package:custom_messenger/core/models/models.dart';
 /// In-memory реализация всех правил из docs/architecture/03-orders.md.
 /// Задача одна: приложение должно полноценно работать без backend.
 class FakeBackend implements Backend {
+  @override
+  void invalidateCache([String prefix = '']) {}
+
   @override
   Future<List<CallRecord>> calls(
           {String? query,
@@ -57,6 +61,8 @@ class FakeBackend implements Backend {
   Future<OrderAttachment> uploadOrderAttachment(
           {required int orderId,
           required String filePath,
+          Uint8List? bytes,
+          String? fileName,
           String kind = 'photo'}) async =>
       throw UnsupportedError('Use a photo test fixture');
 

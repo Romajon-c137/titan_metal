@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:custom_messenger/app/env.dart';
 import 'package:custom_messenger/app/router.dart';
 import 'package:custom_messenger/core/data/backend_provider.dart';
@@ -75,6 +77,8 @@ class _WorkflowBackend extends FakeBackend {
   Future<OrderAttachment> uploadOrderAttachment(
       {required int orderId,
       required String filePath,
+      Uint8List? bytes,
+      String? fileName,
       String kind = 'photo'}) async {
     uploadAttempts++;
     if (uploadAttempts == 1)

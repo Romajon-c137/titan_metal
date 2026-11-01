@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import '../models/models.dart';
 
@@ -16,6 +17,10 @@ abstract class Backend {
   Me? get currentMe;
   Me requireMe();
   Stream<void> get changes;
+
+  /// Удаляет только выбранную область кэша. Пустой префикс используется для
+  /// явного полного обновления (например, после восстановления соединения).
+  void invalidateCache([String prefix = '']);
 
   // ---- auth
   Future<Object> login(
@@ -35,6 +40,8 @@ abstract class Backend {
   Future<OrderAttachment> uploadOrderAttachment(
           {required int orderId,
           required String filePath,
+          Uint8List? bytes,
+          String? fileName,
           String kind = 'photo'}) =>
       Future.error(UnsupportedError('Photo upload is unavailable'));
 

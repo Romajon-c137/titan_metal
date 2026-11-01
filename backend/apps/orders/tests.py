@@ -75,7 +75,7 @@ class EmployeeAccessTests(TestCase):
 
         self.assertFalse(visible_orders(self.employee).filter(pk=self.order.id).exists())
         self.assertTrue(visible_orders(street_employee).filter(pk=self.order.id).exists())
-        with self.assertRaises(Forbidden):
+        with self.assertRaises(NotFound):
             services.take_order(actor=self.employee, order_id=self.order.id)
 
     def test_admin_can_assign_only_an_employee_from_the_order_group(self):
@@ -328,7 +328,13 @@ class CompletionWorkflowTests(TestCase):
             with override_settings(PBX_OUTGOING_SPOOL=outgoing, PBX_TMP_SPOOL=temporary):
                 plan = client.get(url, secure=True)
                 self.assertEqual(plan.data, {"mode": "pbx_callback", "phone": ""})
-                response = client.post(url, {}, format="json", secure=True)
+                response = client.post(
+                    url,
+                    {},
+                    format="json",
+                    secure=True,
+                    HTTP_IDEMPOTENCY_KEY="00000000-0000-4000-8000-000000000202",
+                )
                 self.assertEqual(response.status_code, 202, str(response.data))
                 call_file = next(outgoing.iterdir()).read_text()
         self.assertIn("Channel: PJSIP/202", call_file)
@@ -361,6 +367,15 @@ class CompletionWorkflowTests(TestCase):
         self.assertEqual(order.status, "completed")
         self.assertEqual(order.final_amount, 7700)
         self.assertIsNotNone(order.completed_at)
+
+    def test_transition_history_serializes_actor(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        response = client.get(f"/api/v1/orders/{self.order.id}/transitions")
+        self.assertEqual(response.status_code, 200, str(response.data))
+        self.assertEqual(response.data["results"][0]["actor"]["id"], self.employee.id)
 
     def test_conversation_endpoint_requires_auth_and_is_idempotent(self):
         from rest_framework.test import APIClient

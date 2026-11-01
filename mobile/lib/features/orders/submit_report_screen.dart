@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/data/backend_provider.dart';
 import '../../core/data/http_backend.dart';
@@ -63,7 +64,11 @@ class _SubmitReportScreenState extends ConsumerState<SubmitReportScreen> {
     setState(() => _busy = true);
     try {
       final a = await backend.uploadOrderAttachment(
-          orderId: widget.orderId, filePath: xfile.path, kind: 'report');
+          orderId: widget.orderId,
+          filePath: xfile.path,
+          bytes: kIsWeb ? await xfile.readAsBytes() : null,
+          fileName: xfile.name,
+          kind: 'report');
       if (mounted) setState(() => _uploaded.add(a));
     } catch (e) {
       if (mounted)

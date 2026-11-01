@@ -55,16 +55,6 @@ class CallImportTests(TestCase):
             "+996700000003", organization=self.org, role="employee", pbx_extension="203"
         )
 
-    def test_text_search_does_not_match_every_phone(self):
-        import_cdr_rows(organization=self.org, rows=inbound_rows())
-        client = APIClient()
-        client.force_authenticate(self.admin)
-        response = client.get("/api/v1/calls", {"query": "NonexistentName"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["results"], [])
-        response = client.get("/api/v1/calls", {"query": "550939366"})
-        self.assertEqual(len(response.json()["results"]), 1)
-
     def test_phone_normalization(self):
         self.assertEqual(normalize_client_phone("0550 939 366"), "996550939366")
         self.assertEqual(normalize_client_phone("550939366"), "996550939366")

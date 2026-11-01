@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -242,7 +243,10 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
       while (_photos.isNotEmpty) {
         final photo = _photos.first;
         await ref.read(backendProvider).uploadOrderAttachment(
-            orderId: _createdOrderId!, filePath: photo.path);
+            orderId: _createdOrderId!,
+            filePath: photo.path,
+            bytes: kIsWeb ? await photo.readAsBytes() : null,
+            fileName: photo.name);
         if (!mounted) return;
         setState(() => _photos.removeAt(0));
       }

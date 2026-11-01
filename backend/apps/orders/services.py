@@ -640,18 +640,17 @@ def _after_transition(
     )
     if action in EXPIRING_ACTIONS:
         _expire_pending(order, actor, exclude_request_id=request.id if request else None)
-    event_type = f"order.{
-        {
-            OrderAction.TAKE: 'taken',
-            OrderAction.ASSIGN: 'assigned',
-            OrderAction.UNASSIGN: 'unassigned',
-            OrderAction.SUBMIT: 'submitted',
-            OrderAction.APPROVE: 'approved',
-            OrderAction.RETURN: 'returned',
-            OrderAction.CANCEL: 'cancelled',
-            OrderAction.EDIT: 'updated',
-        }[action]
-    }"
+    event_name = {
+        OrderAction.TAKE: "taken",
+        OrderAction.ASSIGN: "assigned",
+        OrderAction.UNASSIGN: "unassigned",
+        OrderAction.SUBMIT: "submitted",
+        OrderAction.APPROVE: "approved",
+        OrderAction.RETURN: "returned",
+        OrderAction.CANCEL: "cancelled",
+        OrderAction.EDIT: "updated",
+    }[action]
+    event_type = f"order.{event_name}"
     emit(
         organization_id=order.organization_id,
         type=event_type,

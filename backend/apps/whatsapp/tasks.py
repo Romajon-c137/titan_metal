@@ -72,6 +72,51 @@ def recover_inbound() -> None:
         process_inbound_webhook.delay(webhook_id)
 
 
+@shared_task(name="whatsapp.recover_outbound")
+def recover_outbound() -> None:
+    """Re-enqueue messages left pending when publishing to the broker failed."""
+    from apps.conversations.models import Message
+
+    stale = list(
+        Message.objects.select_related("conversation")
+        .filter(
+            direction=Message.OUT,
+            status="pending",
+            updated_at__lt=timezone.now() - timedelta(minutes=1),
+        )
+        .order_by("updated_at")[:100]
+    )
+    media_root = Path(settings.MEDIA_ROOT).resolve()
+    for msg in stale:
+        payload = msg.payload or {}
+        try:
+            if payload.get("forward_provider_id") or msg.type in {"contact", "poll"}:
+                send_structured_task.delay(msg.id)
+            elif msg.type == "text":
+                send_message_task.delay(msg.id)
+            elif msg.type == "location":
+                send_location_task.delay(msg.id)
+            else:
+                local = str(payload.get("local_media_url", ""))
+                expected_prefix = f"/media/chats/{msg.conversation_id}/"
+                file_path = (
+                    media_root
+                    / "chats"
+                    / str(msg.conversation_id)
+                    / local.rsplit("/", 1)[-1]
+                ).resolve()
+                if (
+                    local.startswith(expected_prefix)
+                    and file_path.is_relative_to(media_root)
+                    and file_path.is_file()
+                ):
+                    send_file_task.delay(msg.id, str(file_path))
+                else:
+                    log.error("Pending message %s has no recoverable media file", msg.id)
+        except Exception:
+            log.exception("Could not recover pending WhatsApp message %s", msg.id)
+
+
 def _ready_to_send(task, msg, client):
     try:
         expected = "active" if msg.conversation.instance.provider == WhatsAppInstance.WAZZUP else "authorized"

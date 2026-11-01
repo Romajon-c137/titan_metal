@@ -6,7 +6,11 @@ class AppEnv {
     required this.apiBaseUrl,
   });
 
-  const AppEnv.dev() : apiBaseUrl = 'https://api.nerj.glasscenter.kg';
+  const AppEnv.dev()
+      : apiBaseUrl = const String.fromEnvironment(
+          'API_BASE_URL',
+          defaultValue: 'https://api.nerj.glasscenter.kg',
+        );
 
   const AppEnv.prod({required this.apiBaseUrl});
 

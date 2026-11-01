@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 import shutil
 import uuid
 from datetime import timedelta
@@ -19,6 +20,16 @@ from apps.realtime.services import emit
 
 from .models import Conversation, Message
 from .policy import can_send
+
+log = logging.getLogger(__name__)
+
+
+def _enqueue_safely(task, *args) -> None:
+    """Do not turn a committed message into an HTTP 500 when the broker is down."""
+    try:
+        task.delay(*args)
+    except Exception:
+        log.exception("Could not enqueue WhatsApp task; recovery will retry it")
 
 
 def _get_conversation(actor: User, conversation_id: int) -> Conversation:
@@ -80,7 +91,7 @@ def send_text(
         def _fire():
             from apps.whatsapp.tasks import send_message_task
 
-            send_message_task.delay(msg.id)
+            _enqueue_safely(send_message_task, msg.id)
 
         transaction.on_commit(_fire)
 
@@ -146,7 +157,7 @@ def send_file(
         def _fire():
             from apps.whatsapp.tasks import send_file_task
 
-            send_file_task.delay(msg.id, str(dest))
+            _enqueue_safely(send_file_task, msg.id, str(dest))
 
         transaction.on_commit(_fire)
 
@@ -186,7 +197,7 @@ def send_location(
         def _fire():
             from apps.whatsapp.tasks import send_location_task
 
-            send_location_task.delay(msg.id)
+            _enqueue_safely(send_location_task, msg.id)
 
         transaction.on_commit(_fire)
 
@@ -284,7 +295,7 @@ def send_structured(*, actor: User, conversation_id: int, data: dict) -> Message
         _bump_conversation(conv, (text or f"[{kind}]")[:200])
         from apps.whatsapp.tasks import send_structured_task
 
-        transaction.on_commit(lambda: send_structured_task.delay(msg.id))
+        transaction.on_commit(lambda: _enqueue_safely(send_structured_task, msg.id))
         return msg
 
 
@@ -374,11 +385,11 @@ def request_message_action(
             )
 
             if payload.get("forward_provider_id") or msg.type in {"contact", "poll"}:
-                transaction.on_commit(lambda: send_structured_task.delay(msg.id))
+                transaction.on_commit(lambda: _enqueue_safely(send_structured_task, msg.id))
             elif msg.type == "text":
-                transaction.on_commit(lambda: send_message_task.delay(msg.id))
+                transaction.on_commit(lambda: _enqueue_safely(send_message_task, msg.id))
             elif msg.type == "location":
-                transaction.on_commit(lambda: send_location_task.delay(msg.id))
+                transaction.on_commit(lambda: _enqueue_safely(send_location_task, msg.id))
             else:
                 local = str(payload.get("local_media_url", ""))
                 root = Path(settings.MEDIA_ROOT).resolve()
@@ -389,7 +400,9 @@ def request_message_action(
                     or not file_path.is_file()
                 ):
                     raise Conflict("media_unavailable", "Файл для повторной отправки недоступен")
-                transaction.on_commit(lambda: send_file_task.delay(msg.id, str(file_path)))
+                transaction.on_commit(
+                    lambda: _enqueue_safely(send_file_task, msg.id, str(file_path))
+                )
             return msg
         if msg.deleted_at or not msg.provider_message_id:
             raise Conflict("message_unavailable", "Сообщение ещё не отправлено или уже удалено")
@@ -431,7 +444,7 @@ def request_message_action(
         msg.save(update_fields=["payload", "updated_at"])
         from apps.whatsapp.tasks import message_action_task
 
-        transaction.on_commit(lambda: message_action_task.delay(msg.id, operation))
+        transaction.on_commit(lambda: _enqueue_safely(message_action_task, msg.id, operation))
         return msg
 
 

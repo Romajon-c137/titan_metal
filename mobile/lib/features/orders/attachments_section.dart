@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart';
 import '../../design_system/widgets/photo_viewer.dart';
 
 import '../../core/data/backend_provider.dart';
@@ -51,7 +52,11 @@ class _AttachmentsSectionState extends ConsumerState<AttachmentsSection> {
     if (xfile == null) return;
     try {
       await backend.uploadOrderAttachment(
-          orderId: widget.orderId, filePath: xfile.path, kind: kind);
+          orderId: widget.orderId,
+          filePath: xfile.path,
+          bytes: kIsWeb ? await xfile.readAsBytes() : null,
+          fileName: xfile.name,
+          kind: kind);
       _load();
     } catch (e) {
       if (mounted)

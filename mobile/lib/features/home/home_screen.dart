@@ -30,6 +30,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       appBar: AppBar(title: const Text('Главная')),
       body: RefreshIndicator(
         onRefresh: () async {
+          backend.invalidateCache('order-counts');
+          backend.invalidateCache('request-counts');
           final future = backend.orderCounts();
           setState(() => _counts = future);
           ref.invalidate(pendingNotificationsProvider);

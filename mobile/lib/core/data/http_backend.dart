@@ -93,6 +93,17 @@ class HttpBackend implements Backend {
     _cacheGeneration.clear();
   }
 
+  @override
+  void invalidateCache([String prefix = '']) {
+    if (prefix.isEmpty) {
+      _clearCache();
+    } else {
+      _invalidate(prefix.endsWith(':')
+          ? prefix.substring(0, prefix.length - 1)
+          : prefix);
+    }
+  }
+
   void invalidateConversationsCache() => _invalidate('conversations');
   void invalidateMessagesCache(int conversationId) =>
       _invalidate('messages:$conversationId');
@@ -1045,19 +1056,33 @@ class HttpBackend implements Backend {
   }
 
   /// Загрузка фото к заказу.
+  @override
   Future<OrderAttachment> uploadOrderAttachment(
       {required int orderId,
       required String filePath,
+      Uint8List? bytes,
+      String? fileName,
       String kind = 'photo'}) async {
     try {
+      final uploadName = fileName ?? filePath.split('/').last;
       final form = FormData.fromMap({
-        'file': await MultipartFile.fromFile(filePath),
+        'file': bytes != null
+            ? MultipartFile.fromBytes(bytes,
+                filename: uploadName,
+                contentType: MediaType.parse(
+                    lookupMimeType(uploadName) ?? 'application/octet-stream'))
+            : await MultipartFile.fromFile(filePath,
+                filename: uploadName,
+                contentType: MediaType.parse(
+                    lookupMimeType(uploadName) ?? 'application/octet-stream')),
         'kind': kind,
       });
       final r = await _dio.post<dynamic>(
         '/api/v1/orders/$orderId/attachments',
         data: form,
-        options: Options(contentType: 'multipart/form-data'),
+        options: Options(
+            headers: {'Idempotency-Key': _uuid.v4()},
+            contentType: 'multipart/form-data'),
       );
       _invalidate('order-attachments:$orderId');
       return OrderAttachment.fromJson(r.data as Map<String, dynamic>);

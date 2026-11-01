@@ -44,8 +44,6 @@ class ContactListView(APIView):
 
 
 class ContactDetailView(APIView):
-    permission_classes = APIView.permission_classes + [IsAdmin]
-
     def get(self, request: Request, pk: int) -> Response:
         contact = visible_contacts(request.user).filter(pk=pk).first()
         if contact is None:

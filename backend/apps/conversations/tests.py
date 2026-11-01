@@ -494,6 +494,40 @@ class ChatFeaturesTests(TestCase):
         changed = SimpleUploadedFile("voice.ogg", b"other", content_type="audio/ogg")
         self.assertNotEqual(original, _hash({"file": changed}, "POST", "/messages"))
 
+    @patch("apps.whatsapp.tasks.send_message_task.delay", side_effect=ConnectionError("down"))
+    def test_broker_failure_keeps_message_pending_without_failing_request(self, enqueue):
+        with self.assertLogs("apps.conversations.services", level="ERROR"):
+            with self.captureOnCommitCallbacks(execute=True):
+                msg = send_text(
+                    actor=self.actor,
+                    conversation_id=self.conv.id,
+                    text="Stored while broker is down",
+                )
+        enqueue.assert_called_once_with(msg.id)
+        msg.refresh_from_db()
+        self.assertEqual(msg.status, "pending")
+
+    @patch("apps.whatsapp.tasks.send_message_task.delay")
+    def test_outbound_recovery_enqueues_stale_pending_message(self, enqueue):
+        from apps.whatsapp.tasks import recover_outbound
+
+        msg = Message.objects.create(
+            organization=self.org,
+            conversation=self.conv,
+            direction="out",
+            sender_user=self.actor,
+            type="text",
+            text="Recover me",
+            status="pending",
+        )
+        recover_outbound()
+        enqueue.assert_not_called()
+        Message.objects.filter(pk=msg.id).update(
+            updated_at=timezone.now() - timedelta(minutes=2)
+        )
+        recover_outbound()
+        enqueue.assert_called_once_with(msg.id)
+
     def test_quote_is_bound_to_same_conversation(self):
         msg = send_text(
             actor=self.actor,

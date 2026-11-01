@@ -40,6 +40,7 @@ class ConversationCallTargetView(APIView):
         response["Cache-Control"] = "no-store, private"
         return response
 
+    @idempotent
     def post(self, request: Request, pk: int) -> Response:
         from apps.calls.click_to_call import enqueue_callback
 
@@ -166,6 +167,7 @@ class MessagesView(APIView):
 
 
 class ReadView(APIView):
+    @idempotent
     def post(self, request: Request, pk: int) -> Response:
         services.mark_read(actor=request.user, conversation_id=pk)
         return Response(status=204)

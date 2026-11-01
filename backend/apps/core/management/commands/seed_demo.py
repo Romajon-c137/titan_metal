@@ -9,7 +9,7 @@ from django.conf import settings
 from django.db import transaction
 
 from apps.accounts.enums import Role
-from apps.accounts.models import User
+from apps.accounts.models import Organization, User
 from apps.accounts.services import create_organization
 from apps.contacts.services import create_contact
 from apps.districts.models import District
@@ -23,26 +23,28 @@ class Command(BaseCommand):
         if not settings.DEBUG:
             raise CommandError("Demo data is disabled outside local development")
         with transaction.atomic():
-            org = create_organization("Custom Messenger Demo", slug="demo")
+            org = Organization.objects.filter(slug="demo").first()
+            if org is None:
+                org = create_organization("Custom Messenger Demo", slug="demo")
             admin, _ = User.objects.get_or_create(
-                phone="+996990373761",
+                phone="+996700000001",
                 defaults={"full_name": "Айнура Рахимова", "organization": org, "role": Role.ADMIN, "is_staff": True},
             )
-            if not admin.has_usable_password():
+            if not admin.password or not admin.has_usable_password():
                 admin.set_password("admin1234")
                 admin.save(update_fields=["password"])
             emp1, _ = User.objects.get_or_create(
                 phone="+996700000002",
                 defaults={"full_name": "Мирлан Асанов", "organization": org, "role": Role.EMPLOYEE},
             )
-            if not emp1.has_usable_password():
+            if not emp1.password or not emp1.has_usable_password():
                 emp1.set_password("employee1")
                 emp1.save(update_fields=["password"])
             emp2, _ = User.objects.get_or_create(
                 phone="+996700000003",
                 defaults={"full_name": "Азамат Токтоев", "organization": org, "role": Role.EMPLOYEE},
             )
-            if not emp2.has_usable_password():
+            if not emp2.password or not emp2.has_usable_password():
                 emp2.set_password("employee2")
                 emp2.save(update_fields=["password"])
 

@@ -204,6 +204,7 @@ CELERY_TASK_SOFT_TIME_LIMIT = 240
 CELERY_BEAT_SCHEDULE: dict = {
     "whatsapp-connection-state": {"task": "whatsapp.refresh_states", "schedule": 30.0},
     "whatsapp-inbound-recovery": {"task": "whatsapp.recover_inbound", "schedule": 60.0},
+    "whatsapp-outbound-recovery": {"task": "whatsapp.recover_outbound", "schedule": 60.0},
 }
 
 # --------------------- storages / S3 ----------------

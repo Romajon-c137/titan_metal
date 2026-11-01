@@ -15,8 +15,3 @@ staticfiles/
 .vscode/
 Thumbs.db
 desktop.ini
-
-# Local handoff artifacts (includes SIP credentials and production diagnostics).
-/deliverables/
-/deploy-*.tgz
-/*.sqlite3

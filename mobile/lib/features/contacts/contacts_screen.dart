@@ -45,7 +45,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                 MaterialPageRoute(
                     builder: (_) =>
                         const ContactCreateScreen(returnContact: true)));
-            if (!mounted || contact == null) return;
+            if (!context.mounted || contact == null) return;
             setState(() => _future = null);
             if (contact.conversationId != null) {
               context.go(AppRoutes.chat(contact.conversationId!));

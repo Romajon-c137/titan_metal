@@ -251,7 +251,7 @@ class OrderRequestApproveSerializer(serializers.Serializer):
 
 
 class OrderTransitionSerializer(serializers.ModelSerializer):
-    actor = UserBriefSerializer(source="actor", read_only=True)
+    actor = UserBriefSerializer(read_only=True)
 
     class Meta:
         model = OrderTransition

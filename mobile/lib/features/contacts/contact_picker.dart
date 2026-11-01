@@ -147,11 +147,13 @@ class _ContactPickerState extends State<_ContactPicker> {
                                     try {
                                       final contact =
                                           await widget.onCreate!(_query.trim());
-                                      if (mounted && contact != null)
-                                        Navigator.pop(context, contact);
+                                      if (mounted && contact != null) {
+                                        Navigator.of(this.context).pop(contact);
+                                      }
                                     } finally {
-                                      if (mounted)
+                                      if (mounted) {
                                         setState(() => _creating = false);
+                                      }
                                     }
                                   },
                           ))),
