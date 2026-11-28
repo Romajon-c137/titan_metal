@@ -8,6 +8,7 @@ import '../../design_system/widgets/empty_state.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/status_badge.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 
 class AssignSheet extends ConsumerWidget {
   const AssignSheet({super.key, required this.order});
@@ -53,14 +54,7 @@ class AssignSheet extends ConsumerWidget {
                 final e = list[i - 1];
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(
-                    backgroundColor: e.isBusy
-                        ? AppColors.warningSoft
-                        : AppColors.successSoft,
-                    child: Icon(e.isBusy ? Icons.hourglass_bottom : Icons.check,
-                        color: e.isBusy ? AppColors.warning : AppColors.success,
-                        size: 20),
-                  ),
+                  leading: StaffAvatar(name: e.fullName, photo: e.photo),
                   title: Text(e.fullName),
                   subtitle: Text(e.phone),
                   trailing: e.isBusy

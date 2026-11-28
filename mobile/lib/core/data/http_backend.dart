@@ -575,6 +575,23 @@ class HttpBackend implements Backend {
   }
 
   @override
+  Future<List<Order>> searchCompletedOrders(String query) {
+    final normalized = query.trim();
+    if (normalized.isEmpty) {
+      return listOrders(statuses: {OrderStatus.completed});
+    }
+    final key = 'orders-search-completed:${normalized.toLowerCase()}';
+    return _cached(
+        key,
+        () => _runList(
+            () => _dio.get<dynamic>('/api/v1/orders', queryParameters: {
+                  'status': OrderStatus.completed.wire,
+                  'query': normalized,
+                }),
+            Order.fromJson));
+  }
+
+  @override
   Future<Order> getOrder(int id) => _cached(
       'order:$id',
       () =>

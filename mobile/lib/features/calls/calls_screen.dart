@@ -7,8 +7,10 @@ import 'package:intl/intl.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/client_avatar.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 import '../chats/audio_message_player.dart';
 import '../chats/chat_section_switcher.dart';
 
@@ -24,8 +26,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   bool _searchVisible = false;
   Timer? _debounce;
   String _direction = 'all', _status = 'all';
-  DateTime _from = DateTime.now().subtract(const Duration(days: 6));
-  DateTime _to = DateTime.now();
+  DateTime _from = bishkekNow().subtract(const Duration(days: 6));
+  DateTime _to = bishkekNow();
   Future<List<CallRecord>>? _future;
   CallRecord? _playingCall;
   String? _recordingUrl;
@@ -90,7 +92,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                     context: context,
                     initialDate: isFrom ? from : to,
                     firstDate: DateTime(2020),
-                    lastDate: DateTime.now());
+                    lastDate: bishkekNow());
                 if (picked != null) {
                   setSheet(() => isFrom ? from = picked : to = picked);
                 }
@@ -336,7 +338,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                   }
                   final groups = <DateTime, List<CallRecord>>{};
                   for (final call in calls) {
-                    final local = call.startedAt.toLocal();
+                    final local = bishkekTime(call.startedAt);
                     final day = DateTime(local.year, local.month, local.day);
                     groups.putIfAbsent(day, () => []).add(call);
                   }
@@ -366,7 +368,7 @@ class _CallDay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = bishkekNow();
     final today = DateTime(now.year, now.month, now.day);
     final label = day == today
         ? 'Сегодня, ${DateFormat('dd.MM').format(day)}'
@@ -415,7 +417,7 @@ class _CallTile extends StatelessWidget {
             leading: SizedBox(
                 width: 66,
                 child: Row(children: [
-                  Text(DateFormat('HH:mm').format(call.startedAt.toLocal()),
+                  Text(DateFormat('HH:mm').format(bishkekTime(call.startedAt)),
                       style: const TextStyle(
                           fontSize: 12, fontWeight: FontWeight.w800))
                 ])),
@@ -460,7 +462,7 @@ class _CallTile extends StatelessWidget {
               _Detail(
                   label: 'Дата и время',
                   value: DateFormat('dd.MM.yyyy HH:mm')
-                      .format(call.startedAt.toLocal())),
+                      .format(bishkekTime(call.startedAt))),
               _Detail(
                   label: 'Результат',
                   value: switch (call.status) {
@@ -469,13 +471,26 @@ class _CallTile extends StatelessWidget {
                     'failed' => 'Ошибка',
                     _ => 'Пропущен'
                   }),
-              _Detail(
-                  label: 'Сотрудник',
-                  value: call.employee?.fullName.isNotEmpty == true
-                      ? call.employee!.fullName
-                      : call.employeeExtension.isEmpty
-                          ? 'Не назначен'
-                          : 'Сотрудник ${call.employeeExtension}')
+              if (call.employee != null)
+                Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(children: [
+                      StaffAvatar(
+                          name: call.employee!.fullName,
+                          photo: call.employee!.photo,
+                          radius: 16),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: _Detail(
+                              label: 'Сотрудник',
+                              value: call.employee!.fullName)),
+                    ]))
+              else
+                _Detail(
+                    label: 'Сотрудник',
+                    value: call.employeeExtension.isEmpty
+                        ? 'Не назначен'
+                        : 'Сотрудник ${call.employeeExtension}')
             ]));
   }
 

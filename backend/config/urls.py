@@ -18,6 +18,7 @@ from apps.calls.views import (
     CallRecordingTicketView,
     CallRecordingView,
     InternalCdrImportView,
+    InternalPbxRoutesView,
 )
 
 api_v1_patterns = [
@@ -55,6 +56,7 @@ urlpatterns = [
     path(settings.DJANGO_ADMIN_PATH, admin.site.urls),
     path("api/v1/", include((api_v1_patterns, "v1"))),
     path("internal/pbx/calls/import", InternalCdrImportView.as_view()),
+    path("internal/pbx/routes", InternalPbxRoutesView.as_view()),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
     path("media/<path:path>", media_without_chats, {"document_root": settings.MEDIA_ROOT}),

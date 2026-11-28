@@ -4,6 +4,7 @@ import 'package:custom_messenger/core/models/models.dart';
 import 'package:custom_messenger/core/session/token_storage.dart';
 import 'package:custom_messenger/design_system/theme.dart';
 import 'package:custom_messenger/design_system/widgets/client_avatar.dart';
+import 'package:custom_messenger/design_system/widgets/staff_avatar.dart';
 import 'package:custom_messenger/features/orders/orders_screen.dart';
 import 'package:custom_messenger/features/orders/order_details_screen.dart';
 import 'package:custom_messenger/features/orders/submit_report_screen.dart';
@@ -111,12 +112,66 @@ class InProgressBackend extends FakeBackend {
           : [];
 }
 
+class CompletedSearchBackend extends FakeBackend {
+  String? receivedQuery;
+
+  @override
+  Future<List<Order>> searchCompletedOrders(String query) async {
+    receivedQuery = query;
+    return [
+      Order.fromJson({
+        'id': 99,
+        'number': 1099,
+        'status': 'completed',
+        'access': 'full',
+        'title': 'Монтаж крыши',
+        'description': 'Работы полностью завершены',
+        'district': {'id': 1, 'name': 'Ош'},
+        'version': 3,
+        'created_at': '2026-10-02T08:00:00Z',
+        'completed_at': '2026-10-03T08:00:00Z',
+        'assignee': {'id': 2, 'full_name': 'Исполнитель'},
+        'created_by': {'id': 1, 'full_name': 'Администратор'},
+        'allowed_actions': <String>[],
+        'final_amount': 12500,
+      })
+    ];
+  }
+}
+
+class NewOrdersBottomBackend extends FakeBackend {
+  Order _order(int id, String title, String createdAt) => Order.fromJson({
+        'id': id,
+        'number': 1100 + id,
+        'status': 'new',
+        'access': 'full',
+        'title': title,
+        'district': {'id': 1, 'name': 'Ош'},
+        'version': 1,
+        'created_at': createdAt,
+        'allowed_actions': <String>[],
+      });
+
+  @override
+  Future<List<Order>> listOrders(
+          {Set<OrderStatus>? statuses,
+          int? districtId,
+          int? contactId,
+          bool onlyMine = false}) async =>
+      statuses?.contains(OrderStatus.newOrder) == true
+          ? [
+              _order(2, 'Самый новый заказ', '2026-11-22T10:00:00Z'),
+              _order(1, 'Старый заказ', '2026-11-22T08:00:00Z'),
+            ]
+          : [];
+}
+
 void main() {
   testWidgets('order card shows assigned master', (tester) async {
     await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: OrderCard(order: fixture()))));
     expect(find.text('Мастер: Исполнитель'), findsOneWidget);
-    expect(find.byIcon(Icons.engineering_outlined), findsOneWidget);
+    expect(find.byType(StaffAvatar), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -147,6 +202,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(
         overrides: [backendProvider.overrideWithValue(backend)],
         child: const MaterialApp(home: OrdersScreen())));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('В работе'));
@@ -157,6 +213,56 @@ void main() {
     await tester.tap(find.text('Исполнитель'));
     await tester.pumpAndSettle();
     expect(find.text('Мастер: Исполнитель'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('completed search uses backend and highlights matching card data',
+      (tester) async {
+    final backend = CompletedSearchBackend();
+    await tester.runAsync(() => backend.login(
+        phone: '+996700000001',
+        password: 'admin1234',
+        deviceId: 'demo-device'));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [backendProvider.overrideWithValue(backend)],
+        child: const MaterialApp(home: OrdersScreen())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Завершён'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '12500');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    expect(backend.receivedQuery, '12500');
+    expect(find.text('Итоговая сумма: 12500 сом'), findsOneWidget);
+    final highlighted = tester.widget<RichText>(
+        find.text('Итоговая сумма: 12500 сом', findRichText: true));
+    expect(highlighted.text.toPlainText(), contains('12500'));
+    bool hasYellowHighlight(InlineSpan span) {
+      if (span is! TextSpan) return false;
+      if (span.style?.backgroundColor == Colors.yellow) return true;
+      return (span.children ?? const <InlineSpan>[]).any(hasYellowHighlight);
+    }
+
+    expect(hasYellowHighlight(highlighted.text), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('new orders place the newest card at the bottom', (tester) async {
+    final backend = NewOrdersBottomBackend();
+    await tester.runAsync(() => backend.login(
+        phone: '+996700000001',
+        password: 'admin1234',
+        deviceId: 'demo-device'));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [backendProvider.overrideWithValue(backend)],
+        child: const MaterialApp(home: OrdersScreen())));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('Старый заказ')).dy,
+        lessThan(tester.getTopLeft(find.text('Самый новый заказ')).dy));
     expect(tester.takeException(), isNull);
   });
 

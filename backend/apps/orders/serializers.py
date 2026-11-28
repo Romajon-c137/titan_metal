@@ -20,6 +20,7 @@ from .models import Order, OrderRequest, OrderTransition
 class UserBriefSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     full_name = serializers.CharField()
+    photo = serializers.CharField(allow_blank=True)
 
 
 class ContactBriefSerializer(serializers.Serializer):
@@ -127,10 +128,10 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
             or (order.assignee_id == user.id and order.status == OrderStatus.IN_PROGRESS)
             else None
         ),
-        "assignee": {"id": order.assignee_id, "full_name": order.assignee.full_name}
+        "assignee": {"id": order.assignee_id, "full_name": order.assignee.full_name, "photo": order.assignee.photo}
         if order.assignee_id
         else None,
-        "created_by": {"id": order.created_by_id, "full_name": order.created_by.full_name},
+        "created_by": {"id": order.created_by_id, "full_name": order.created_by.full_name, "photo": order.created_by.photo},
         "updated_at": order.updated_at.isoformat() if order.updated_at else None,
         "taken_at": order.taken_at.isoformat() if order.taken_at else None,
         "submitted_at": order.submitted_at.isoformat() if order.submitted_at else None,
@@ -222,11 +223,11 @@ def serialize_request(user: User, req: OrderRequest) -> dict[str, Any]:
         "kind": req.kind,
         "status": req.status,
         "order": order_ref,
-        "author": {"id": req.author_id, "full_name": req.author.full_name},
+        "author": {"id": req.author_id, "full_name": req.author.full_name, "photo": req.author.photo},
         "comment": req.comment,
         "changes": req.changes,
         "resolved_by": (
-            {"id": req.resolved_by_id, "full_name": req.resolved_by.full_name}
+            {"id": req.resolved_by_id, "full_name": req.resolved_by.full_name, "photo": req.resolved_by.photo}
             if req.resolved_by_id
             else None
         ),

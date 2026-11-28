@@ -3,7 +3,9 @@ from __future__ import annotations
 import mimetypes
 import re
 import secrets
+from datetime import datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core import signing
@@ -18,9 +20,12 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import Organization
 from apps.accounts.models import User
+from apps.contacts.models import ContactPhone
 from apps.accounts.permissions import IsAdmin
 from apps.core.errors import NotFound
 from apps.core.pagination import CursorPage
+from apps.orders.enums import OrderStatus
+from apps.orders.models import Order
 
 from .models import Call
 from .serializers import CdrImportSerializer
@@ -50,7 +55,7 @@ def serialize_call(call: Call) -> dict:
         "client_phone": call.client_phone,
         "employee_extension": call.employee_extension,
         "employee": (
-            {"id": call.employee_id, "full_name": call.employee.full_name}
+            {"id": call.employee_id, "full_name": call.employee.full_name, "photo": call.employee.photo}
             if call.employee_id
             else None
         ),
@@ -90,10 +95,17 @@ class CallListView(APIView):
             calls = calls.filter(conditions)
         date_from = parse_date(request.query_params.get("from", ""))
         date_to = parse_date(request.query_params.get("to", ""))
+        pbx_timezone = ZoneInfo(settings.PBX_TIME_ZONE)
         if date_from:
-            calls = calls.filter(started_at__date__gte=date_from)
+            calls = calls.filter(
+                started_at__gte=datetime.combine(date_from, time.min, pbx_timezone)
+            )
         if date_to:
-            calls = calls.filter(started_at__date__lte=date_to)
+            calls = calls.filter(
+                started_at__lt=datetime.combine(
+                    date_to + timedelta(days=1), time.min, pbx_timezone
+                )
+            )
         calls = calls.order_by("-started_at", "-id")
         paginator = CursorPage()
         paginator.ordering = ("-started_at", "-id")
@@ -236,4 +248,64 @@ class InternalCdrImportView(APIView):
             organization=organization, rows=payload.validated_data["rows"]
         )
         return Response({"imported": count})
+
+
+class InternalPbxRoutesView(APIView):
+    """Desired CRM-owned inbound routes for active orders."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request: Request) -> Response:
+        expected = settings.PBX_IMPORT_TOKEN
+        supplied = request.headers.get("X-PBX-Import-Token", "")
+        if not expected or not secrets.compare_digest(expected, supplied):
+            return Response(status=status.HTTP_403_FORBIDDEN)
+        organization = Organization.objects.filter(
+            slug=request.query_params.get("organization_slug", "")
+        ).first()
+        if organization is None:
+            raise NotFound()
+
+        active = list(
+            Order.objects.filter(
+                organization=organization,
+                status=OrderStatus.IN_PROGRESS,
+                assignee__is_active=True,
+            )
+            .exclude(assignee__pbx_extension="")
+            .values("contact_id", "assignee__pbx_extension")
+        )
+        extensions_by_contact: dict[int, set[str]] = {}
+        for row in active:
+            extension = row["assignee__pbx_extension"].strip()
+            if re.fullmatch(r"20[1-9]|210", extension):
+                extensions_by_contact.setdefault(row["contact_id"], set()).add(extension)
+
+        conflicts = sorted(
+            contact_id
+            for contact_id, extensions in extensions_by_contact.items()
+            if len(extensions) > 1
+        )
+        if conflicts:
+            return Response(
+                {"code": "ambiguous_active_routes", "contact_ids": conflicts},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        routes = []
+        phones = ContactPhone.objects.filter(
+            organization=organization,
+            contact_id__in=extensions_by_contact,
+        ).order_by("e164", "id")
+        for phone in phones:
+            digits = re.sub(r"\D", "", phone.e164)
+            if digits:
+                routes.append(
+                    {
+                        "phone": digits,
+                        "extension": next(iter(extensions_by_contact[phone.contact_id])),
+                    }
+                )
+        return Response({"routes": routes})
 

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/router.dart';
 import '../../core/session/session_controller.dart';
 import '../../design_system/tokens.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
@@ -21,7 +22,8 @@ class MoreScreen extends ConsumerWidget {
           _ProfileCard(
               name: me?.fullName ?? '',
               phone: me?.phone ?? '',
-              role: session.isAdmin ? 'Администратор' : 'Сотрудник'),
+              role: session.isAdmin ? 'Администратор' : 'Сотрудник',
+              photo: me?.photo ?? ''),
           const SizedBox(height: AppSpacing.m),
           if (session.isAdmin)
             ListTile(
@@ -66,10 +68,14 @@ class MoreScreen extends ConsumerWidget {
 
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard(
-      {required this.name, required this.phone, required this.role});
+      {required this.name,
+      required this.phone,
+      required this.role,
+      required this.photo});
   final String name;
   final String phone;
   final String role;
+  final String photo;
 
   @override
   Widget build(BuildContext context) {
@@ -80,15 +86,7 @@ class _ProfileCard extends StatelessWidget {
           padding: const EdgeInsets.all(AppSpacing.l),
           child: Row(
             children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: AppColors.primarySoft,
-                child: Text(name.isEmpty ? '?' : name.characters.first,
-                    style: const TextStyle(
-                        color: AppColors.primary,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800)),
-              ),
+              StaffAvatar(name: name, photo: photo, radius: 26),
               const SizedBox(width: AppSpacing.m),
               Expanded(
                 child: Column(

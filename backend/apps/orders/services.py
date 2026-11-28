@@ -48,6 +48,38 @@ def _lock_users(ids: list[int]) -> None:
         list(User.objects.select_for_update().filter(pk__in=unique).order_by("pk"))
 
 
+def _assert_contact_route_available(order: Order, assignee: User) -> None:
+    """Keep a client's active PBX route unambiguous.
+
+    Employees without an extension do not participate in PBX routing. Locking
+    the contact serializes concurrent take/assign operations for the same
+    client, so two different extensions cannot become active at once.
+    """
+    extension = assignee.pbx_extension.strip()
+    if not extension:
+        return
+    Contact.objects.select_for_update().get(pk=order.contact_id)
+    conflicting = (
+        Order.objects.filter(
+            organization_id=order.organization_id,
+            contact_id=order.contact_id,
+            status=OrderStatus.IN_PROGRESS,
+            assignee__is_active=True,
+        )
+        .exclude(pk=order.pk)
+        .exclude(assignee__pbx_extension="")
+        .exclude(assignee__pbx_extension=extension)
+        .values_list("id", flat=True)
+    )
+    conflict_ids = list(conflicting)
+    if conflict_ids:
+        raise Conflict(
+            code="contact_has_active_pbx_route",
+            title="Клиент уже привязан к другому внутреннему номеру",
+            meta={"active_order_ids": conflict_ids},
+        )
+
+
 def _append_transition(
     *,
     order: Order,
@@ -196,6 +228,7 @@ def _apply_take(order: Order, actor: User, *, request: OrderRequest | None = Non
             title="У вас уже есть заказ в работе",  # noqa: RUF001
             meta={"active_order_ids": active_order_ids(actor)},
         )
+    _assert_contact_route_available(order, current)
     before = order.status
     order.status = OrderStatus.IN_PROGRESS
     order.assignee = actor
@@ -268,6 +301,7 @@ def _apply_assign(
             }
         )
     _lock_users([assignee.id] + ([order.assignee_id] if order.assignee_id else []))
+    _assert_contact_route_available(order, assignee)
     if not as_extra and active_order_ids(assignee):
         raise Conflict(
             code="employee_has_active_order",
@@ -510,6 +544,7 @@ def _apply_return(order: Order, actor: User, *, reason: str, to_pool: bool) -> O
                 title="Исполнитель занят",
                 detail="Верните заказ в общий список.",
             )
+    _assert_contact_route_available(order, order.assignee)
     order.status = OrderStatus.IN_PROGRESS
     order.submitted_at = None
     order.last_return_reason = reason
@@ -610,6 +645,9 @@ def _apply_edit(
     if not changes:
         return order
 
+    if order.status == OrderStatus.IN_PROGRESS and order.assignee_id:
+        _assert_contact_route_available(order, order.assignee)
+
     before = order.status
     order.version += 1
     order.save()
@@ -659,6 +697,10 @@ def _after_transition(
             order, before, prev_assignee_id if prev_assignee_id is not None else order.assignee_id
         ),
     )
+    if action in {OrderAction.TAKE, OrderAction.ASSIGN} and order.assignee_id:
+        from .whatsapp_notifications import queue_assignment_introduction
+
+        queue_assignment_introduction(order=order, assignee=order.assignee)
 
 
 # ----------------------- public transitions ----------------------

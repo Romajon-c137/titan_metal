@@ -28,6 +28,7 @@ class WazzupClientTests(SimpleTestCase):
         self.assertEqual(request.call_args.kwargs["headers"]["Authorization"], "Bearer secret")
 
 
+
 @override_settings(ROOT_URLCONF="config.urls")
 class WazzupWebhookTests(TestCase):
     def setUp(self):

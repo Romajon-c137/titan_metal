@@ -10,9 +10,11 @@ import '../../app/router.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/errors/problem.dart';
 import '../../core/session/session_controller.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/phone_field.dart';
 import '../../design_system/widgets/status_badge.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 
 String _errorText(Object error) {
   if (error is Problem) {
@@ -275,7 +277,7 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                           title:
                                               Text(_auditLabel(item['action'])),
                                           subtitle: Text(
-                                              '${item['actor']} · ${DateFormat('dd.MM.yyyy HH:mm').format(DateTime.parse(item['created_at'] as String).toLocal())}')));
+                                              '${item['actor']} · ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(DateTime.parse(item['created_at'] as String)))}')));
                                 final name =
                                     (item[team ? 'full_name' : 'name'] ?? '')
                                         as String;
@@ -285,10 +287,15 @@ class _AdminListScreenState extends ConsumerState<AdminListScreen> {
                                         contentPadding:
                                             const EdgeInsets.symmetric(
                                                 horizontal: 16, vertical: 8),
-                                        leading: CircleAvatar(
-                                            child: Icon(team
-                                                ? Icons.person_outline
-                                                : Icons.place_outlined)),
+                                        leading: team
+                                            ? StaffAvatar(
+                                                name: name,
+                                                photo:
+                                                    item['photo'] as String? ??
+                                                        '')
+                                            : const CircleAvatar(
+                                                child:
+                                                    Icon(Icons.place_outlined)),
                                         title: Text(name,
                                             style: Theme.of(context)
                                                 .textTheme
@@ -497,6 +504,14 @@ class _AdminFormScreenState extends ConsumerState<AdminFormScreen> {
       final result = await ref
           .read(backendProvider)
           .administrationWrite(path, values, create: creating);
+      if (widget.kind == 'team' &&
+          (result['pbx_extension'] as String? ?? '') !=
+              (values['pbx_extension'] as String? ?? '')) {
+        throw Problem.local(
+            code: 'pbx_extension_not_saved',
+            title: 'Внутренний номер не сохранён',
+            status: 500);
+      }
       if (!mounted) return;
       final me = ref.read(sessionControllerProvider).me;
       final selfChanged = widget.kind == 'team' && result['id'] == me?.id;

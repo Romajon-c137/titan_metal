@@ -1,0 +1,16 @@
+[Unit]
+Description=Synchronize active CRM orders into Asterisk inbound routes
+After=asterisk.service docker.service
+
+[Service]
+Type=oneshot
+User=titan-pbx-sync
+Group=titan-pbx-sync
+SupplementaryGroups=asterisk
+EnvironmentFile=/etc/titan-pbx/sync.env
+ExecStart=/usr/local/lib/titan-pbx-sync/routing-sync.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/titan-pbx-sync /var/run/asterisk

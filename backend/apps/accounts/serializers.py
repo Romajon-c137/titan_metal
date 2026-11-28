@@ -58,6 +58,7 @@ class MeSerializer(serializers.ModelSerializer):
             "phone",
             "role",
             "work_group",
+            "photo",
             "organization",
             "active_order_ids",
         )

@@ -42,12 +42,14 @@ class OrderListView(APIView):
         )
         district_id = request.query_params.get("district_id")
         assignee = request.query_params.get("assignee")
+        query = request.query_params.get("query", "")
         qs = filter_orders(
             visible_orders(request.user),
             user=request.user,
             statuses=statuses,
             district_id=int(district_id) if district_id else None,
             assignee=assignee,
+            query=query,
         )
         if "contact_id" in request.query_params:
             field = serializers.IntegerField(min_value=1)

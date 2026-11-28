@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh CRM-controlled Asterisk routes every 5 seconds
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=5s
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

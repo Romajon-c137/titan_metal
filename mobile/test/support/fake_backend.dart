@@ -749,6 +749,47 @@ class FakeBackend implements Backend {
     return list.map((o) => _serialize(o, u)).toList();
   }
 
+  @override
+  Future<List<Order>> searchCompletedOrders(String query) async {
+    await _delay();
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) {
+      return listOrders(statuses: {OrderStatus.completed});
+    }
+    final digits = normalized.replaceAll(RegExp(r'\D'), '');
+    return visibleOrders(_currentUser!).where((order) {
+      if (order.status != OrderStatus.completed) return false;
+      final fields = <Object?>[
+        order.number,
+        order.title,
+        order.description,
+        order.address,
+        order.district.name,
+        order.contact?.displayName,
+        order.contact?.primaryPhone,
+        order.assignee?.fullName,
+        order.createdBy?.fullName,
+        order.totalAmount,
+        order.advanceAmount,
+        order.employeeAmount,
+        order.finalAmount,
+        order.lastReturnReason,
+        order.createdAt,
+        order.updatedAt,
+        order.completedAt,
+      ];
+      if (fields.any((value) =>
+          value != null &&
+          value.toString().toLowerCase().contains(normalized))) {
+        return true;
+      }
+      return digits.length >= 3 &&
+          (order.contact?.primaryPhone ?? '')
+              .replaceAll(RegExp(r'\D'), '')
+              .contains(digits);
+    }).toList();
+  }
+
   Future<Order> getOrder(int id) async {
     await _delay();
     final u = _currentUser!;
@@ -1474,6 +1515,7 @@ class FakeBackend implements Backend {
             .compareTo(a.lastMessageAt ?? DateTime(0)));
       return list;
     }
+
     // Сотрудник видит только чаты клиентов своих активных заказов.
     final allowedContactIds = _orders
         .where(

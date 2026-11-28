@@ -69,7 +69,13 @@ class WazzupClient:
             payload["crmMessageId"] = crm_message_id
         return str(self._request("POST", "message", payload).get("messageId") or "")
 
-    def send_file_by_url(self, *, chat_id: str, content_uri: str, crm_message_id: str | None = None) -> str:
+    def send_file_by_url(
+        self,
+        *,
+        chat_id: str,
+        content_uri: str,
+        crm_message_id: str | None = None,
+    ) -> str:
         payload = {
             "channelId": self.creds.channel_id,
             "chatType": "whatsapp" if chat_id.endswith("@c.us") else "whatsgroup",

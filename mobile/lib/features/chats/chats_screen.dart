@@ -8,6 +8,7 @@ import '../../core/data/http_backend.dart';
 import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
+import '../../core/time/bishkek_time.dart';
 import 'chat_screen.dart';
 import 'order_status_avatar.dart';
 
@@ -86,8 +87,8 @@ class _ChatsState extends ConsumerState<ChatsScreen>
 
   String _time(DateTime? date) {
     if (date == null) return '';
-    final d = date.toLocal();
-    if (DateUtils.isSameDay(d, DateTime.now()))
+    final d = bishkekTime(date);
+    if (DateUtils.isSameDay(d, bishkekNow()))
       return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     return '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}';
   }

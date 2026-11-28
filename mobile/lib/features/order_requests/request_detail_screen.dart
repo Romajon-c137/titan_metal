@@ -5,9 +5,11 @@ import 'package:intl/intl.dart';
 import '../../core/errors/problem.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/status_badge.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 import 'create_request_sheet.dart';
 
 class RequestDetailScreen extends ConsumerStatefulWidget {
@@ -196,9 +198,15 @@ class _DetailState extends ConsumerState<_Detail> {
               Text('Заказ #${r.order.number} · ${r.order.title}',
                   style: text.headlineMedium),
               const SizedBox(height: 4),
-              Text(
-                  'От ${r.author.fullName} · ${DateFormat('dd.MM.yyyy HH:mm').format(r.createdAt)}',
-                  style: text.bodySmall),
+              Row(children: [
+                StaffAvatar(
+                    name: r.author.fullName, photo: r.author.photo, radius: 15),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(
+                        'От ${r.author.fullName} · ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(r.createdAt))}',
+                        style: text.bodySmall)),
+              ]),
               const SizedBox(height: AppSpacing.l),
               if (r.comment.isNotEmpty) ...[
                 Text('Комментарий сотрудника', style: text.labelLarge),
@@ -219,9 +227,22 @@ class _DetailState extends ConsumerState<_Detail> {
               if (r.resolvedAt != null) ...[
                 Text('Решение', style: text.labelLarge),
                 const SizedBox(height: 4),
-                Text(
-                    '${r.resolvedBy?.fullName ?? '—'} · ${DateFormat('dd.MM.yyyy HH:mm').format(r.resolvedAt!)}',
-                    style: text.bodyMedium),
+                if (r.resolvedBy != null)
+                  Row(children: [
+                    StaffAvatar(
+                        name: r.resolvedBy!.fullName,
+                        photo: r.resolvedBy!.photo,
+                        radius: 15),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(
+                            '${r.resolvedBy!.fullName} · ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(r.resolvedAt!))}',
+                            style: text.bodyMedium)),
+                  ])
+                else
+                  Text(
+                      '— · ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(r.resolvedAt!))}',
+                      style: text.bodyMedium),
                 if (r.resolutionComment.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(r.resolutionComment, style: text.bodyMedium),

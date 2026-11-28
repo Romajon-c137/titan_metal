@@ -128,6 +128,7 @@ LANGUAGE_CODE = "ru"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
+PBX_TIME_ZONE = env("PBX_TIME_ZONE", default="Asia/Bishkek")
 
 # --------------------- static -----------------------
 STATIC_URL = "static/"
@@ -225,6 +226,15 @@ DEMO_TRUST_ALL_DEVICES = env.bool("DEMO_TRUST_ALL_DEVICES", default=False)
 OTP_HMAC_KEY = env("OTP_HMAC_KEY", default=SECRET_KEY)
 GREEN_API_OTP_INSTANCE = env("GREEN_API_OTP_INSTANCE", default="")
 PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:8000")
+WHATSAPP_ASSIGNMENT_MESSAGE_TEMPLATE = env(
+    "WHATSAPP_ASSIGNMENT_MESSAGE_TEMPLATE",
+    default=(
+        "Саламатсызбы! Сиздин №{order_number} буйрутмаңызды {employee_name} аттуу "
+        "кызматкерибиз кабыл алды. Мындан ары ал сиздин буйрутмаңызга жооптуу мастер болот.\n\n"
+        "Кандайдыр бир суроолоруңуз болсо, 0998666555 номерине түз чалып байланышсаңыз "
+        "болот (WhatsApp аркылуу эмес)."
+    ),
+)
 DJANGO_ADMIN_PATH = env("DJANGO_ADMIN_PATH", default="admin/")
 PBX_IMPORT_TOKEN = env("PBX_IMPORT_TOKEN", default="")
 PBX_RECORDINGS_ROOT = env("PBX_RECORDINGS_ROOT", default="/pbx-recordings")

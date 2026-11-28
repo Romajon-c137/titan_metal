@@ -8,11 +8,13 @@ import '../../core/errors/problem.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/empty_state.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/status_badge.dart';
 import '../../design_system/widgets/money_field.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 
 class RequestsScreen extends ConsumerStatefulWidget {
   const RequestsScreen({super.key});
@@ -165,7 +167,9 @@ class RequestCard extends StatelessWidget {
                   StatusBadge(
                       label: request.status.label, tone: tone, dense: true),
                   const Spacer(),
-                  Text(DateFormat('dd.MM HH:mm').format(request.createdAt),
+                  Text(
+                      DateFormat('dd.MM HH:mm')
+                          .format(bishkekTime(request.createdAt)),
                       style: text.bodySmall),
                 ],
               ),
@@ -173,7 +177,16 @@ class RequestCard extends StatelessWidget {
               Text('Заказ #${request.order.number} · ${request.order.title}',
                   style: text.titleMedium),
               const SizedBox(height: 4),
-              Text('От ${request.author.fullName}', style: text.bodySmall),
+              Row(children: [
+                StaffAvatar(
+                    name: request.author.fullName,
+                    photo: request.author.photo,
+                    radius: 12),
+                const SizedBox(width: 7),
+                Expanded(
+                    child: Text('От ${request.author.fullName}',
+                        style: text.bodySmall)),
+              ]),
               if (request.comment.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(request.comment,
@@ -209,7 +222,17 @@ class ReviewOrderCard extends StatelessWidget {
               Text('№${order.number} · ${order.title}',
                   style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 6),
-              Text(order.assignee?.fullName ?? 'Сотрудник'),
+              if (order.assignee != null)
+                Row(children: [
+                  StaffAvatar(
+                      name: order.assignee!.fullName,
+                      photo: order.assignee!.photo,
+                      radius: 15),
+                  const SizedBox(width: 8),
+                  Text(order.assignee!.fullName),
+                ])
+              else
+                const Text('Сотрудник'),
               if (order.finalAmount != null)
                 Padding(
                     padding: const EdgeInsets.only(top: 6),

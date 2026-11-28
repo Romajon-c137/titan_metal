@@ -23,6 +23,7 @@ import '../../core/session/session_controller.dart';
 import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import '../../core/errors/problem.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/phone_field.dart';
@@ -830,10 +831,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       itemCount: list.length,
                       itemBuilder: (_, i) => Column(children: [
                         if (i == 0 ||
-                            DateFormat('yyyyMMdd')
-                                    .format(list[i - 1].createdAt.toLocal()) !=
+                            DateFormat('yyyyMMdd').format(
+                                    bishkekTime(list[i - 1].createdAt)) !=
                                 DateFormat('yyyyMMdd')
-                                    .format(list[i].createdAt.toLocal()))
+                                    .format(bishkekTime(list[i].createdAt)))
                           Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               child: Row(children: [
@@ -843,11 +844,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                                         horizontal: 16),
                                     child: Text(
                                         DateUtils.isSameDay(
-                                                list[i].createdAt.toLocal(),
-                                                DateTime.now())
+                                                bishkekTime(list[i].createdAt),
+                                                bishkekNow())
                                             ? 'Сегодня'
                                             : DateFormat('dd.MM.yyyy').format(
-                                                list[i].createdAt.toLocal()),
+                                                bishkekTime(list[i].createdAt)),
                                         style: const TextStyle(
                                             color: Colors.grey, fontSize: 12))),
                                 const Expanded(child: Divider()),
@@ -1266,7 +1267,7 @@ class _MessageBubble extends StatelessWidget {
                   style: TextStyle(
                       color: missed ? AppColors.danger : AppColors.ink))),
           const SizedBox(width: 10),
-          Text(DateFormat('HH:mm').format(msg.createdAt.toLocal()),
+          Text(DateFormat('HH:mm').format(bishkekTime(msg.createdAt)),
               style:
                   const TextStyle(fontSize: 11, color: AppColors.inkTertiary)),
         ]),
@@ -1276,7 +1277,7 @@ class _MessageBubble extends StatelessWidget {
     final content = _buildContent(context, isMine);
     final timeAndStatus = Row(mainAxisSize: MainAxisSize.min, children: [
       Text(
-        '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(msg.createdAt.toLocal())}',
+        '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(bishkekTime(msg.createdAt))}',
         style: const TextStyle(color: Color(0xff888888), fontSize: 11),
       ),
       if (isMine) ...[

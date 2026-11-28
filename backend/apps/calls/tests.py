@@ -1,11 +1,15 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from datetime import datetime, timezone as datetime_timezone
 
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Organization, User
 from apps.contacts.services import create_contact
+from apps.districts.models import District
+from apps.orders.enums import OrderStatus
+from apps.orders.models import Order
 
 from .models import Call
 from .click_to_call import enqueue_callback
@@ -59,6 +63,51 @@ class CallImportTests(TestCase):
         self.assertEqual(normalize_client_phone("0550 939 366"), "996550939366")
         self.assertEqual(normalize_client_phone("550939366"), "996550939366")
         self.assertEqual(normalize_client_phone("+996550939366"), "996550939366")
+
+    def test_pbx_local_time_is_stored_as_utc_instant(self):
+        import_cdr_rows(organization=self.org, rows=inbound_rows())
+        self.assertEqual(
+            Call.objects.get().started_at,
+            datetime(2026, 10, 5, 6, 59, 17, tzinfo=datetime_timezone.utc),
+        )
+
+    @override_settings(PBX_IMPORT_TOKEN="route-secret")
+    def test_internal_routes_follow_only_active_orders_with_sip(self):
+        contact = create_contact(
+            actor=self.admin, display_name="Клиент", phone="+996550939366"
+        )
+        district = District.objects.create(organization=self.org, name="Центр")
+        order = Order.objects.create(
+            organization=self.org,
+            number=1,
+            title="Монтаж",
+            district=district,
+            contact=contact,
+            created_by=self.admin,
+            status=OrderStatus.IN_PROGRESS,
+            assignee=self.employee,
+        )
+        client = APIClient()
+        url = f"/internal/pbx/routes?organization_slug={self.org.slug}"
+        self.assertEqual(client.get(url, HTTP_X_FORWARDED_PROTO="https").status_code, 403)
+        response = client.get(
+            url,
+            HTTP_X_PBX_IMPORT_TOKEN="route-secret",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        self.assertEqual(
+            response.json(),
+            {"routes": [{"phone": "996550939366", "extension": "202"}]},
+        )
+
+        order.status = OrderStatus.REVIEW
+        order.save(update_fields=["status"])
+        response = client.get(
+            url,
+            HTTP_X_PBX_IMPORT_TOKEN="route-secret",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        self.assertEqual(response.json(), {"routes": []})
 
     def test_callback_is_published_atomically_on_outgoing_filesystem(self):
         with TemporaryDirectory() as directory:

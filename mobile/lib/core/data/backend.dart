@@ -84,6 +84,8 @@ abstract class Backend {
       int? districtId,
       int? contactId,
       bool onlyMine = false});
+  Future<List<Order>> searchCompletedOrders(String query) =>
+      Future.error(UnsupportedError('Completed order search is unavailable'));
   Future<Order> getOrder(int id);
   Future<int> ensureOrderConversation(int id);
   Future<OrderCounts> orderCounts();

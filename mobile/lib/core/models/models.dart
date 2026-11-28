@@ -156,12 +156,16 @@ extension RequestStatusX on RequestStatus {
 // ---------- primitives ----------
 
 class UserBrief {
-  const UserBrief({required this.id, required this.fullName});
+  const UserBrief({required this.id, required this.fullName, this.photo = ''});
   final int id;
   final String fullName;
+  final String photo;
   factory UserBrief.fromJson(Map<String, dynamic> j) => UserBrief(
-      id: (j['id'] as num).toInt(), fullName: j['full_name'] as String);
-  Map<String, dynamic> toJson() => {'id': id, 'full_name': fullName};
+      id: (j['id'] as num).toInt(),
+      fullName: j['full_name'] as String,
+      photo: j['photo'] as String? ?? '');
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'full_name': fullName, 'photo': photo};
 }
 
 class Organization {
@@ -186,6 +190,7 @@ class Me {
     this.workGroup = MasterGroup.primary,
     required this.organization,
     required this.activeOrderIds,
+    this.photo = '',
   });
   final int id;
   final String fullName;
@@ -194,6 +199,7 @@ class Me {
   final MasterGroup workGroup;
   final Organization organization;
   final List<int> activeOrderIds;
+  final String photo;
 
   factory Me.fromJson(Map<String, dynamic> j) => Me(
         id: (j['id'] as num).toInt(),
@@ -206,6 +212,7 @@ class Me {
         activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
             .map((e) => (e as num).toInt())
             .toList(),
+        photo: j['photo'] as String? ?? '',
       );
 }
 
@@ -215,12 +222,14 @@ class Employee {
       required this.fullName,
       required this.phone,
       this.workGroup = MasterGroup.primary,
-      required this.activeOrderIds});
+      required this.activeOrderIds,
+      this.photo = ''});
   final int id;
   final String fullName;
   final String phone;
   final MasterGroup workGroup;
   final List<int> activeOrderIds;
+  final String photo;
   bool get isBusy => activeOrderIds.isNotEmpty;
 
   factory Employee.fromJson(Map<String, dynamic> j) => Employee(
@@ -231,6 +240,7 @@ class Employee {
         activeOrderIds: ((j['active_order_ids'] as List?) ?? const [])
             .map((e) => (e as num).toInt())
             .toList(),
+        photo: j['photo'] as String? ?? '',
       );
 }
 

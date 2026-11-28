@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from django.db.models import Count, Prefetch, Q, QuerySet
+from datetime import datetime
+
+from django.db.models import CharField, Count, Prefetch, Q, QuerySet
+from django.db.models.functions import Cast
+from django.utils.dateparse import parse_date
 
 from apps.accounts.enums import MasterGroup, Role
 from apps.accounts.models import User
@@ -39,6 +43,7 @@ def filter_orders(
     statuses: list[str] | None,
     district_id: int | None,
     assignee: str | None,
+    query: str = "",
 ) -> QuerySet[Order]:
     if statuses:
         allowed = {s.value for s in OrderStatus}
@@ -48,11 +53,83 @@ def filter_orders(
                 {"status": [{"code": "invalid", "message": f"Неизвестные: {bad}"}]}
             )
         qs = qs.filter(status__in=statuses)
-    if district_id is not None:
+    search = query.strip()[:200]
+    if search:
+        # Search before cursor pagination. Aliases make numeric/date values
+        # searchable without loading the current page into application memory.
+        qs = qs.alias(
+            search_number=Cast("number", CharField()),
+            search_total=Cast("total_amount", CharField()),
+            search_advance=Cast("advance_amount", CharField()),
+            search_employee=Cast("employee_amount", CharField()),
+            search_final=Cast("final_amount", CharField()),
+            search_created_at=Cast("created_at", CharField()),
+            search_updated_at=Cast("updated_at", CharField()),
+            search_taken_at=Cast("taken_at", CharField()),
+            search_submitted_at=Cast("submitted_at", CharField()),
+            search_completed_at=Cast("completed_at", CharField()),
+        )
+        conditions = (
+            Q(search_number__icontains=search)
+            | Q(title__icontains=search)
+            | Q(description__icontains=search)
+            | Q(address__icontains=search)
+            | Q(district__name__icontains=search)
+            | Q(contact__display_name__icontains=search)
+            | Q(assignee__full_name__icontains=search)
+            | Q(assignee__phone__icontains=search)
+            | Q(assignee__pbx_extension__icontains=search)
+            | Q(created_by__full_name__icontains=search)
+            | Q(created_by__phone__icontains=search)
+            | Q(last_return_reason__icontains=search)
+            | Q(search_total__icontains=search)
+            | Q(search_advance__icontains=search)
+            | Q(search_employee__icontains=search)
+            | Q(search_final__icontains=search)
+            | Q(search_created_at__icontains=search)
+            | Q(search_updated_at__icontains=search)
+            | Q(search_taken_at__icontains=search)
+            | Q(search_submitted_at__icontains=search)
+            | Q(search_completed_at__icontains=search)
+        )
+        lowered = search.casefold()
+        if lowered in "основная":
+            conditions |= Q(work_group=MasterGroup.PRIMARY)
+        if lowered in "уличная":
+            conditions |= Q(work_group=MasterGroup.STREET)
+        if lowered in "дополнительный":
+            conditions |= Q(is_extra=True)
+        digits = "".join(character for character in search if character.isdigit())
+        if len(digits) >= 3:
+            conditions |= Q(contact__phones__e164__icontains=digits)
+        if digits and all(character.isdigit() or character.isspace() for character in search):
+            conditions |= (
+                Q(search_number__icontains=digits)
+                | Q(search_total__icontains=digits)
+                | Q(search_advance__icontains=digits)
+                | Q(search_employee__icontains=digits)
+                | Q(search_final__icontains=digits)
+            )
+        parsed_date = parse_date(search)
+        if parsed_date is None:
+            try:
+                parsed_date = datetime.strptime(search, "%d.%m.%Y").date()
+            except ValueError:
+                pass
+        if parsed_date:
+            conditions |= (
+                Q(created_at__date=parsed_date)
+                | Q(updated_at__date=parsed_date)
+                | Q(taken_at__date=parsed_date)
+                | Q(submitted_at__date=parsed_date)
+                | Q(completed_at__date=parsed_date)
+            )
+        qs = qs.filter(conditions).distinct()
+    if not search and district_id is not None:
         qs = qs.filter(district_id=district_id)
-    if assignee == "me":
+    if not search and assignee == "me":
         qs = qs.filter(assignee_id=user.id)
-    elif assignee:
+    elif not search and assignee:
         try:
             aid = int(assignee)
         except ValueError as exc:
@@ -122,6 +199,7 @@ def employees_for_assign(
                 "id": u.id,
                 "full_name": u.full_name,
                 "phone": u.phone,
+                "photo": u.photo,
                 "work_group": u.work_group,
                 "work_group_label": u.get_work_group_display(),
                 "active_order_ids": ids,

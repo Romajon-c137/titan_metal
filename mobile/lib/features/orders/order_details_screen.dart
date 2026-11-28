@@ -9,12 +9,14 @@ import '../../core/data/backend_provider.dart';
 import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
+import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/client_avatar.dart';
 import '../../design_system/widgets/master_group_badge.dart';
 import '../../design_system/widgets/money_field.dart';
 import '../../design_system/widgets/status_badge.dart';
+import '../../design_system/widgets/staff_avatar.dart';
 import '../order_requests/create_request_sheet.dart';
 import 'assign_sheet.dart';
 import 'attachments_section.dart';
@@ -267,7 +269,7 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
                           const SizedBox(height: AppSpacing.xl),
                           if (session.isAdmin && order.isFull)
                             Text(
-                                'Создан ${DateFormat('dd.MM.yyyy HH:mm').format(order.createdAt)} · ${order.createdBy?.fullName ?? '-'}',
+                                'Создан ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(order.createdAt))} · ${order.createdBy?.fullName ?? '-'}',
                                 style: Theme.of(context).textTheme.bodySmall),
                         ],
                       ))));
@@ -455,8 +457,19 @@ class _FullBody extends ConsumerWidget {
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             MasterGroupBadge(group: order.workGroup),
             const SizedBox(height: 8),
-            Text(order.assignee?.fullName ?? 'Ещё не назначен',
-                style: text.bodyLarge),
+            if (order.assignee != null)
+              Row(children: [
+                StaffAvatar(
+                    name: order.assignee!.fullName,
+                    photo: order.assignee!.photo,
+                    radius: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                    child:
+                        Text(order.assignee!.fullName, style: text.bodyLarge)),
+              ])
+            else
+              Text('Ещё не назначен', style: text.bodyLarge),
           ])),
       _DetailSection(
           title: 'Фотографии',

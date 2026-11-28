@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
@@ -83,7 +84,11 @@ def _started_at(row: dict) -> datetime:
     parsed = parse_datetime(raw.replace(" ", "T", 1))
     if parsed is None:
         parsed = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
-    return timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
+    if timezone.is_naive(parsed):
+        # FreePBX stores CDR `calldate` without an offset in the PBX local
+        # timezone. It must not be interpreted using Django's UTC timezone.
+        return timezone.make_aware(parsed, ZoneInfo(settings.PBX_TIME_ZONE))
+    return parsed
 
 
 def aggregate_rows(rows: list[dict]) -> list[dict]:

@@ -368,6 +368,55 @@ class CompletionWorkflowTests(TestCase):
         self.assertEqual(order.final_amount, 7700)
         self.assertIsNotNone(order.completed_at)
 
+    def test_completed_search_runs_before_pagination_and_ignores_other_filters(self):
+        from rest_framework.test import APIClient
+
+        self.order.description = "Редкий текст гидроизоляции"
+        self.order.save(update_fields=["description"])
+        services.approve_order(actor=self.admin, order_id=self.order.id, final_amount=12500)
+        other_district = District.objects.create(organization=self.org, name="Другой район")
+        other_contact = Contact.objects.create(
+            organization=self.org, display_name="Другой клиент"
+        )
+        for number in range(2, 27):
+            Order.objects.create(
+                organization=self.org,
+                number=number,
+                title=f"Обычный заказ {number}",
+                district=self.district,
+                contact=other_contact,
+                created_by=self.admin,
+                assignee=self.employee,
+                status="completed",
+            )
+
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        for query in ("гидроизоляции", "12500"):
+            response = client.get(
+                "/api/v1/orders",
+                {
+                    "status": "completed",
+                    "query": query,
+                    "district_id": other_district.id,
+                    "assignee": "999999",
+                },
+                secure=True,
+            )
+            self.assertEqual(response.status_code, 200, str(response.data))
+            self.assertEqual(
+                [item["id"] for item in response.data["results"]], [self.order.id]
+            )
+        phone_response = client.get(
+            "/api/v1/orders",
+            {"status": "completed", "query": "700000099"},
+            secure=True,
+        )
+        self.assertIn(
+            self.order.id,
+            [item["id"] for item in phone_response.data["results"]],
+        )
+
     def test_transition_history_serializes_actor(self):
         from rest_framework.test import APIClient
 
