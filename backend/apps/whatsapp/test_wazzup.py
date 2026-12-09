@@ -1,15 +1,18 @@
 from unittest.mock import patch
 from uuid import uuid4
+from io import StringIO
 
 import httpx
+from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from apps.accounts.models import Organization
+from apps.accounts.models import Organization, User
 from apps.conversations.models import Conversation, Message
 
 from .config import WazzupCredentials
 from .handlers import dispatch
 from .models import InboundWebhook, WhatsAppInstance
+from .tasks import _finalize
 from .wazzup import WazzupClient
 
 
@@ -115,6 +118,85 @@ class WazzupWebhookTests(TestCase):
         dispatch(webhook)
         message.refresh_from_db()
         self.assertEqual(message.status, "read")
+
+    def test_geo_call_and_reply_webhooks_and_repair(self):
+        def receive(message_id, kind, **data):
+            event = InboundWebhook.objects.create(
+                instance=self.instance, type_webhook="wazzup.message",
+                status=InboundWebhook.PROCESSED, dedupe_key=message_id,
+                payload={"wazzup_event": "message", "data": {
+                    "messageId": message_id, "chatId": "996700000001", "type": kind,
+                    "dateTime": "2026-10-22T10:00:00.123Z", "status": "inbound", **data,
+                }},
+            )
+            dispatch(event)
+            return Message.objects.get(provider_message_id=message_id)
+
+        geo = receive("geo", "geo", text="https://www.google.com/maps?q=42.87,74.59")
+        call = receive("call", "missing_call")
+        reply = receive("reply", "text", text="Reply", quotedMessage={"messageId": "geo"})
+        self.assertEqual(geo.payload["latitude"], 42.87)
+        self.assertEqual(geo.payload["longitude"], 74.59)
+        self.assertEqual(geo.provider_timestamp.microsecond, 123000)
+        self.assertEqual(call.payload["call_status"], "missed")
+        self.assertEqual(reply.quoted_id, geo.id)
+
+        Message.objects.filter(pk__in=[geo.pk, call.pk]).update(text="", payload={})
+        output = StringIO()
+        call_command("repair_wazzup_history", stdout=output)
+        self.assertIn("locations=1, missed_calls=1", output.getvalue())
+        geo.refresh_from_db()
+        self.assertEqual(geo.text, "")
+        call_command("repair_wazzup_history", "--apply", stdout=StringIO())
+        geo.refresh_from_db()
+        call.refresh_from_db()
+        self.assertEqual(geo.payload["latitude"], 42.87)
+        self.assertEqual(call.payload["call_status"], "missed")
+
+    def test_echo_before_send_response_preserves_crm_message_and_replies(self):
+        conversation = Conversation.objects.create(
+            organization=self.org, instance=self.instance, wa_chat_id="996700000001@c.us"
+        )
+        user = User.objects.create(organization=self.org, phone="+996700000008", role="admin")
+        crm = Message.objects.create(
+            organization=self.org, conversation=conversation, direction=Message.OUT,
+            sender_user=user, text="sent", status="sending",
+        )
+        echo = Message.objects.create(
+            organization=self.org, conversation=conversation, direction=Message.OUT,
+            provider_message_id="echo", text="sent", status="delivered",
+        )
+        reply = Message.objects.create(
+            organization=self.org, conversation=conversation, direction=Message.IN, quoted=echo,
+        )
+
+        _finalize(crm, "echo")
+
+        crm.refresh_from_db()
+        reply.refresh_from_db()
+        self.assertEqual(crm.provider_message_id, "echo")
+        self.assertEqual(crm.sender_user_id, user.id)
+        self.assertEqual(crm.status, "delivered")
+        self.assertEqual(reply.quoted_id, crm.id)
+        self.assertFalse(Message.objects.filter(pk=echo.pk).exists())
+
+    def test_group_chat_keeps_provider_id_and_never_creates_a_phone_contact(self):
+        event = InboundWebhook.objects.create(
+            instance=self.instance, type_webhook="wazzup.message",
+            status=InboundWebhook.PROCESSED, dedupe_key="group",
+            payload={"wazzup_event": "message", "data": {
+                "messageId": "group-message", "chatId": "123456789",
+                "chatType": "whatsgroup", "type": "text", "text": "Group message",
+            }},
+        )
+        dispatch(event)
+        group = Conversation.objects.get(wa_chat_id="123456789")
+        self.assertEqual(group.kind, "group")
+        self.assertIsNone(group.contact_id)
+        Conversation.objects.filter(pk=group.pk).update(kind="private")
+        call_command("repair_wazzup_history", "--apply", stdout=StringIO())
+        group.refresh_from_db()
+        self.assertEqual(group.kind, "group")
 
     def test_bad_contact_status_marks_recipient_as_not_registered(self):
         conversation = Conversation.objects.create(

@@ -3,14 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/session/session_controller.dart';
-import '../design_system/widgets/navigation_pill_item.dart';
+import '../design_system/widgets/bottom_navigation.dart';
 import '../core/data/backend_provider.dart';
 import '../features/auth/login_screen.dart';
+import '../features/assistant/assistant_screen.dart';
+import '../features/assistant/assistant_chat_screen.dart';
 import '../features/administration/administration_screen.dart';
 import '../features/auth/otp_screen.dart';
 import '../features/auth/set_password_screen.dart';
 import '../features/chats/chats_screen.dart';
-import '../features/calls/calls_screen.dart';
+import '../features/calls/staff_calls_screen.dart';
 import '../features/contacts/contacts_screen.dart';
 import '../features/contacts/contact_edit_screen.dart';
 import '../features/more/more_screen.dart';
@@ -31,9 +33,13 @@ class AppRoutes {
   static const home = '/orders';
   static const chats = '/chats';
   static const calls = '/calls';
+  static String callHistory(String phone) =>
+      '$calls/history/${Uri.encodeComponent(phone)}';
   static const orders = '/orders';
   static const requests = '/requests';
   static const more = '/more';
+  static const assistant = '/more/assistant';
+  static const assistantReports = '/more/assistant/reports';
 
   static const administration = '/administration';
   static const contacts = '/contacts';
@@ -41,6 +47,7 @@ class AppRoutes {
 
   static String orderDetails(int id) => '/orders/$id';
   static const createOrder = '/orders/new';
+  static const createOrderFromCall = '/calls/new-order';
   static String chat(int id) => '/chats/$id';
   static String requestDetails(int id) => '/requests/$id';
 }
@@ -89,13 +96,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       if (!loggedIn && !onAuth) return AppRoutes.login;
       if (loggedIn && onAuth) return AppRoutes.home;
-      if (loggedIn && !session.isAdmin && state.uri.path == AppRoutes.calls) {
-        return AppRoutes.chats;
-      }
       // Создание заказов и изменение контактов доступны администратору.
       if (loggedIn &&
           !session.isAdmin &&
           (state.uri.path == AppRoutes.createOrder ||
+              state.uri.path == AppRoutes.createOrderFromCall ||
+              state.uri.path == AppRoutes.assistant ||
+              state.uri.path == AppRoutes.assistantReports ||
               state.uri.path.startsWith('/contacts/') ||
               state.uri.path == '/more/contacts' ||
               state.uri.path.startsWith(AppRoutes.administration))) {
@@ -135,19 +142,33 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 token: (s.extra! as Map)['token'] as String,
                 phone: (s.extra! as Map)['phone'] as String)),
       ),
+      GoRoute(
+        path: '${AppRoutes.calls}/history/:phone',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child:
+              StaffCallsScreen(historyNumber: state.pathParameters['phone']!),
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.createOrderFromCall,
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: CreateOrderScreen(args: state.extra as CreateOrderArgs?),
+        ),
+      ),
       ShellRoute(
         pageBuilder: (context, state, child) => NoTransitionPage(
           key: state.pageKey,
-          child: Consumer(
-            builder: (context, ref, _) => _MainShell(
-              child: child,
-              location: state.uri.path,
-              session: ref.watch(sessionControllerProvider),
-            ),
-          ),
+          child: _MainShell(child: child, location: state.uri.path),
         ),
         routes: [
           GoRoute(path: '/', redirect: (_, __) => AppRoutes.orders),
+          GoRoute(
+            path: AppRoutes.calls,
+            pageBuilder: (_, s) => NoTransitionPage(
+                key: s.pageKey, child: const StaffCallsScreen()),
+          ),
           GoRoute(
             path: AppRoutes.chats,
             pageBuilder: (_, s) =>
@@ -160,11 +181,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                       child: ChatsScreen(
                           conversationId: int.parse(s.pathParameters['id']!)))),
             ],
-          ),
-          GoRoute(
-            path: AppRoutes.calls,
-            pageBuilder: (_, s) =>
-                NoTransitionPage(key: s.pageKey, child: const CallsScreen()),
           ),
           GoRoute(
             path: AppRoutes.orders,
@@ -213,6 +229,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 NoTransitionPage(key: s.pageKey, child: const MoreScreen()),
             routes: [
               GoRoute(
+                path: 'assistant',
+                pageBuilder: (_, s) => NoTransitionPage(
+                    key: s.pageKey, child: const AssistantChatScreen()),
+                routes: [
+                  GoRoute(
+                    path: 'reports',
+                    builder: (_, __) => const AssistantScreen(),
+                  ),
+                ],
+              ),
+              GoRoute(
                   path: 'contacts',
                   pageBuilder: (_, s) => NoTransitionPage(
                       key: s.pageKey, child: const ContactsScreen())),
@@ -230,11 +257,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 });
 
 class _MainShell extends ConsumerStatefulWidget {
-  const _MainShell(
-      {required this.child, required this.location, required this.session});
+  const _MainShell({required this.child, required this.location});
   final Widget child;
   final String location;
-  final SessionState session;
 
   @override
   ConsumerState<_MainShell> createState() => _MainShellState();
@@ -242,7 +267,6 @@ class _MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<_MainShell>
     with WidgetsBindingObserver {
-  SessionState get session => widget.session;
   String get location => widget.location;
   Widget get child => widget.child;
 
@@ -264,127 +288,42 @@ class _MainShellState extends ConsumerState<_MainShell>
       ref.invalidate(pendingNotificationsProvider);
   }
 
-  static const _all = <_NavItem>[
-    _NavItem(
-        branch: 1,
-        icon: Icons.chat_bubble_outline,
-        selectedIcon: Icons.chat_bubble,
-        label: 'Чаты'),
-    _NavItem(
-        branch: 2,
-        icon: Icons.format_list_bulleted_rounded,
-        selectedIcon: Icons.format_list_bulleted_rounded,
-        label: 'Заказы'),
-    _NavItem(
-        branch: 3,
-        icon: Icons.mark_email_unread_outlined,
-        selectedIcon: Icons.mark_email_unread,
-        label: 'Запросы'),
-    _NavItem(
-        branch: 4,
-        icon: Icons.grid_view_outlined,
-        selectedIcon: Icons.grid_view,
-        label: 'Ещё'),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final pendingCount =
         ref.watch(pendingNotificationsProvider).valueOrNull ?? 0;
-    final visible = _all.where((n) => !n.adminOnly || session.isAdmin).toList();
-    final currentIndex = location.startsWith(AppRoutes.chats)
-        ? 1
-        : location.startsWith(AppRoutes.calls)
-            ? 1
-            : location.startsWith(AppRoutes.orders)
-                ? 2
-                : location.startsWith(AppRoutes.requests)
-                    ? 3
-                    : location.startsWith(AppRoutes.more)
-                        ? 4
-                        : 0;
-    final visualIndex = visible.indexWhere((n) => n.branch == currentIndex);
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    const barHeight = 64.0;
-    const outerRadius = 28.0;
-    const innerRadius = 20.0;
-    final selectedIndex = visualIndex < 0 ? 0 : visualIndex;
+    final selectedPath =
+        location.startsWith(AppRoutes.requests) ? AppRoutes.more : location;
+    final items = [
+      const BottomNavItem(
+          id: AppRoutes.orders, label: 'Заказы', icon: BottomNavIcon.orders),
+      const BottomNavItem(
+          id: AppRoutes.calls, label: 'Звонки', icon: BottomNavIcon.calls),
+      const BottomNavItem(
+          id: AppRoutes.chats, label: 'Чаты', icon: BottomNavIcon.chats),
+      BottomNavItem(
+          id: AppRoutes.more,
+          label: 'Ещё',
+          icon: BottomNavIcon.more,
+          count: pendingCount),
+    ];
+    final selected = items
+        .firstWhere((item) => selectedPath.startsWith(item.id),
+            orElse: () => items.first)
+        .id;
 
     return Scaffold(
       body: child,
-      bottomNavigationBar: (location.startsWith(AppRoutes.chats) &&
-                  MediaQuery.sizeOf(context).width >= 850) ||
-              location.startsWith('${AppRoutes.chats}/') ||
+      bottomNavigationBar: location.startsWith('${AppRoutes.chats}/') ||
               location == AppRoutes.createOrder
           ? null
-          : SafeArea(
-              top: false,
-              minimum: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-              child: Container(
-                height: barHeight,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(outerRadius),
-                  border: Border.all(
-                      color: isDark
-                          ? const Color(0xFF2F3644)
-                          : const Color(0xFFE3E9F1)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: (isDark ? Colors.black : const Color(0xFF0F172A))
-                          .withOpacity(isDark ? 0.55 : 0.10),
-                      blurRadius: 28,
-                      spreadRadius: -2,
-                      offset: const Offset(0, -4),
-                    ),
-                  ],
-                ),
-                padding: const EdgeInsets.all(6),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < visible.length; i++)
-                      Expanded(
-                        child: NavigationPillItem(
-                          icon: visible[i].icon,
-                          selectedIcon: visible[i].selectedIcon,
-                          label: visible[i].label,
-                          selected: i == selectedIndex,
-                          count: visible[i].branch == 3 ? pendingCount : 0,
-                          radius: innerRadius,
-                          onTap: () {
-                            final branch = visible[i].branch;
-                            context.go(const [
-                              AppRoutes.home,
-                              AppRoutes.chats,
-                              AppRoutes.orders,
-                              AppRoutes.requests,
-                              AppRoutes.more
-                            ][branch]);
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+          : BottomNavigation(
+              items: items,
+              selected: selected,
+              onSelect: (path) => context.go(path),
             ),
     );
   }
-}
-
-class _NavItem {
-  const _NavItem({
-    required this.branch,
-    required this.icon,
-    required this.selectedIcon,
-    required this.label,
-    this.adminOnly = false,
-  });
-  final int branch;
-  final IconData icon;
-  final IconData selectedIcon;
-  final String label;
-  final bool adminOnly;
 }
 
 class _RouterListenable extends ChangeNotifier {

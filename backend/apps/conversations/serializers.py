@@ -239,8 +239,11 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_duration_ms(self, obj: Message) -> int | None:
         p = self._payload(obj)
-        v = p.get("duration_ms") or p.get("audioMessageData", {}).get("seconds")
-        return int(v) * (1000 if isinstance(p.get("audioMessageData"), dict) else 1) if v else None
+        duration_ms = p.get("duration_ms")
+        if duration_ms is not None:
+            return int(duration_ms)
+        seconds = p.get("audioMessageData", {}).get("seconds")
+        return int(seconds) * 1000 if seconds is not None else None
 
     def get_latitude(self, obj: Message) -> float | None:
         p = self._payload(obj)

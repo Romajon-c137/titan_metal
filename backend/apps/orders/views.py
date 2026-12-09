@@ -28,6 +28,7 @@ from .serializers import (
     OrderTransitionSerializer,
     ReasonBodySerializer,
     ReturnBodySerializer,
+    UnassignBodySerializer,
     SubmitBodySerializer,
     serialize_order,
 )
@@ -136,7 +137,7 @@ class _ActionMixin:
             payload.is_valid(raise_exception=True)
             order = services.assign_order(actor=request.user, order_id=pk, **payload.validated_data)
         elif self.action == "unassign":
-            payload = ReasonBodySerializer(data=request.data)
+            payload = UnassignBodySerializer(data=request.data)
             payload.is_valid(raise_exception=True)
             order = services.unassign_order(
                 actor=request.user, order_id=pk, **payload.validated_data

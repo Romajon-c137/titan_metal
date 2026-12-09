@@ -1,0 +1,3 @@
+<full-backup-content>
+    <exclude domain="sharedpref" path="crm_notification_device.xml" />
+</full-backup-content>

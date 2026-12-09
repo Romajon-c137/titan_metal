@@ -9,7 +9,7 @@ import '../../core/data/backend_provider.dart';
 import '../../core/data/http_backend.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
-import '../../core/time/bishkek_time.dart';
+import 'order_date_and_number.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/loader.dart';
 import '../../design_system/widgets/client_avatar.dart';
@@ -125,6 +125,30 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
     );
   }
 
+  Future<void> _unassign(int orderId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Снять сотрудника с заказа?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Снять'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _handle(
+      () => ref.read(backendProvider).unassignOrder(id: orderId),
+      successMessage: 'Сотрудник снят',
+    );
+  }
+
   Future<void> _reason(BuildContext ctx,
       {required String title,
       required Future<void> Function(String reason) run}) async {
@@ -225,13 +249,7 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
                                         successMessage: 'Заказ назначен');
                                   }
                                 },
-                                onUnassign: () => _reason(context,
-                                    title: 'Снять сотрудника', run: (r) async {
-                                  await _handle(
-                                      () => backend.unassignOrder(
-                                          id: order.id, reason: r),
-                                      successMessage: 'Сотрудник снят');
-                                }),
+                                onUnassign: () => _unassign(order.id),
                                 onSubmit: () async {
                                   final ok =
                                       await Navigator.of(context).push<bool>(
@@ -267,9 +285,10 @@ class _OrderDetailsScreenState extends ConsumerState<OrderDetailsScreen> {
                                 },
                               )),
                           const SizedBox(height: AppSpacing.xl),
-                          if (session.isAdmin && order.isFull)
-                            Text(
-                                'Создан ${DateFormat('dd.MM.yyyy HH:mm').format(bishkekTime(order.createdAt))} · ${order.createdBy?.fullName ?? '-'}',
+                          if (session.isAdmin &&
+                              order.isFull &&
+                              order.createdBy != null)
+                            Text('Создал: ${order.createdBy!.fullName}',
                                 style: Theme.of(context).textTheme.bodySmall),
                         ],
                       ))));
@@ -307,7 +326,7 @@ class _Header extends StatelessWidget {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Заказ №${order.number}', style: text.labelLarge),
+                  Text(orderDateAndNumber(order), style: text.labelLarge),
                   StatusBadge(
                       label: order.status.label, tone: tone, dense: true),
                   if (order.isExtra == true)
@@ -436,11 +455,21 @@ class _FullBody extends ConsumerWidget {
       _DetailSection(
           title: 'Что нужно сделать',
           icon: Icons.assignment_outlined,
-          child: SelectableText(
-              (order.description ?? '').isEmpty
-                  ? 'Дополнительного описания нет'
-                  : order.description!,
-              style: text.bodyLarge)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                  (order.description ?? '').isEmpty
+                      ? 'Дополнительного описания нет'
+                      : order.description!,
+                  style: text.bodyLarge),
+              if (order.lengthMeters case final String meters) ...[
+                const SizedBox(height: 8),
+                Text('Метраж · ${meters.replaceAll('.', ',')} м',
+                    style: text.bodyLarge),
+              ],
+            ],
+          )),
       _DetailSection(
           title: 'Где выполнить',
           icon: Icons.location_on_outlined,

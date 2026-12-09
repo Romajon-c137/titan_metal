@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
+import 'order_date_and_number.dart';
 import '../../core/errors/problem.dart';
 import '../../core/data/backend_provider.dart';
 import '../../core/models/models.dart';
@@ -120,7 +121,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                   onChanged: _onCompletedSearchChanged,
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
-                    hintText: 'Поиск по всем завершённым заказам',
+                    hintText: 'Поиск в архиве',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _completedSearch.text.isEmpty
                         ? null
@@ -182,10 +183,9 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
 
                 if (!showMasterFilter && allOrders.isEmpty) {
                   if (completedTab && _completedQuery.isNotEmpty) {
-                    return const EmptyState(
-                        title: 'По вашему запросу ничего не найдено');
+                    return const EmptyState(title: 'Ничего не найдено');
                   }
-                  return EmptyState(title: 'В разделе «${status.label}» пусто');
+                  return const EmptyState(title: 'Нет заказов');
                 }
 
                 return Column(
@@ -199,8 +199,7 @@ class _OrdersScreenState extends ConsumerState<OrdersScreen>
                       ),
                     Expanded(
                       child: list.isEmpty
-                          ? const EmptyState(
-                              title: 'У этого мастера нет заказов в работе')
+                          ? const EmptyState(title: 'Нет заказов в работе')
                           : ListView.separated(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: AppSpacing.l,
@@ -380,21 +379,13 @@ class _OrderCardState extends ConsumerState<OrderCard> {
                   ),
                   const SizedBox(width: AppSpacing.s),
                   _HighlightedText(
-                    text: '#${order.number}',
+                    text: orderDateAndNumber(order),
                     query: widget.searchQuery,
                     style: text.bodySmall?.copyWith(
                       color: AppColors.inkSecondary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (order.isExtra == true)
-                    const Padding(
-                      padding: EdgeInsets.only(left: 8),
-                      child: StatusBadge(
-                          label: 'Дополнительный',
-                          tone: BadgeTone.warning,
-                          dense: true),
-                    ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -407,6 +398,12 @@ class _OrderCardState extends ConsumerState<OrderCard> {
                       name: order.district.name,
                       searchQuery: widget.searchQuery),
                   MasterGroupBadge(group: order.workGroup),
+                  if (order.isExtra == true)
+                    const StatusBadge(
+                      label: 'Дополнительный',
+                      tone: BadgeTone.warning,
+                      dense: true,
+                    ),
                 ],
               ),
               if (order.isFull && order.contact != null) ...[
@@ -445,30 +442,21 @@ class _OrderCardState extends ConsumerState<OrderCard> {
               ],
               if (order.assignee != null) ...[
                 const SizedBox(height: 8),
-                Container(
-                  width: double.infinity,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? AppColors.primary.withOpacity(0.14)
-                        : AppColors.primarySoft.withOpacity(0.7),
-                    borderRadius: BorderRadius.circular(AppRadii.small),
+                Row(children: [
+                  StaffAvatar(
+                    name: order.assignee!.fullName,
+                    photo: order.assignee!.photo,
+                    radius: 13,
                   ),
-                  child: Row(children: [
-                    StaffAvatar(
-                        name: order.assignee!.fullName,
-                        photo: order.assignee!.photo,
-                        radius: 13),
-                    const SizedBox(width: 8),
-                    Expanded(
-                        child: _HighlightedText(
-                            text: 'Мастер: ${order.assignee!.fullName}',
-                            query: widget.searchQuery,
-                            style: text.bodyMedium
-                                ?.copyWith(fontWeight: FontWeight.w600))),
-                  ]),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _HighlightedText(
+                      text: order.assignee!.fullName,
+                      query: widget.searchQuery,
+                      style: text.bodyMedium,
+                    ),
+                  ),
+                ]),
               ],
               if (widget.searchQuery.isNotEmpty)
                 ..._searchDetails(order, widget.searchQuery).map(
@@ -552,7 +540,6 @@ List<(String, String)> _searchDetails(Order order, String query) {
       ('Итоговая сумма', '${order.finalAmount} сом'),
     if ((order.lastReturnReason ?? '').isNotEmpty)
       ('Причина возврата', order.lastReturnReason!),
-    ('Создан', bishkekTime(order.createdAt).toString()),
     if (order.updatedAt != null)
       ('Обновлён', bishkekTime(order.updatedAt!).toString()),
     if (order.takenAt != null) ('Взят', bishkekTime(order.takenAt!).toString()),

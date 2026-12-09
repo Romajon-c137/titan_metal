@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core import signing
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils.dateparse import parse_date
 from rest_framework import status
@@ -74,7 +74,7 @@ class CallListView(APIView):
     permission_classes = APIView.permission_classes + [IsAdmin]
 
     def get(self, request: Request) -> Response:
-        calls = visible_calls(request.user)
+        calls = visible_calls(request.user).exclude(Q(source="333") | Q(destination="333"))
         direction = request.query_params.get("direction")
         call_status = request.query_params.get("status")
         query = request.query_params.get("query", "").strip()
@@ -267,36 +267,26 @@ class InternalPbxRoutesView(APIView):
         if organization is None:
             raise NotFound()
 
-        active = list(
+        active = (
             Order.objects.filter(
                 organization=organization,
                 status=OrderStatus.IN_PROGRESS,
                 assignee__is_active=True,
             )
             .exclude(assignee__pbx_extension="")
-            .values("contact_id", "assignee__pbx_extension")
+            .order_by(F("taken_at").desc(nulls_last=True), "-pk")
+            .values_list("contact_id", "assignee__pbx_extension")
         )
-        extensions_by_contact: dict[int, set[str]] = {}
-        for row in active:
-            extension = row["assignee__pbx_extension"].strip()
+        extension_by_contact: dict[int, str] = {}
+        for contact_id, raw_extension in active:
+            extension = raw_extension.strip()
             if re.fullmatch(r"20[1-9]|210", extension):
-                extensions_by_contact.setdefault(row["contact_id"], set()).add(extension)
-
-        conflicts = sorted(
-            contact_id
-            for contact_id, extensions in extensions_by_contact.items()
-            if len(extensions) > 1
-        )
-        if conflicts:
-            return Response(
-                {"code": "ambiguous_active_routes", "contact_ids": conflicts},
-                status=status.HTTP_409_CONFLICT,
-            )
+                extension_by_contact.setdefault(contact_id, extension)
 
         routes = []
         phones = ContactPhone.objects.filter(
             organization=organization,
-            contact_id__in=extensions_by_contact,
+            contact_id__in=extension_by_contact,
         ).order_by("e164", "id")
         for phone in phones:
             digits = re.sub(r"\D", "", phone.e164)
@@ -304,7 +294,7 @@ class InternalPbxRoutesView(APIView):
                 routes.append(
                     {
                         "phone": digits,
-                        "extension": next(iter(extensions_by_contact[phone.contact_id])),
+                        "extension": extension_by_contact[phone.contact_id],
                     }
                 )
         return Response({"routes": routes})

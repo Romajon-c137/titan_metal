@@ -29,6 +29,7 @@ class _TestPicker extends ImagePicker {
 
 class _WorkflowBackend extends FakeBackend {
   int createdCount = 0, uploadAttempts = 0;
+  ({MasterGroup workGroup, int districtId})? createdDefaults;
   Contact? offlineContact;
   @override
   Future<Contact> createContact(
@@ -58,8 +59,10 @@ class _WorkflowBackend extends FakeBackend {
       int? conversationId,
       int totalAmount = 0,
       int advanceAmount = 0,
-      int employeeAmount = 0}) {
+      int employeeAmount = 0,
+      String? lengthMeters}) {
     createdCount++;
+    createdDefaults = (workGroup: workGroup, districtId: districtId);
     return super.createOrder(
         title: title,
         workGroup: workGroup,
@@ -70,7 +73,8 @@ class _WorkflowBackend extends FakeBackend {
         conversationId: conversationId,
         totalAmount: totalAmount,
         advanceAmount: advanceAmount,
-        employeeAmount: employeeAmount);
+        employeeAmount: employeeAmount,
+        lengthMeters: lengthMeters);
   }
 
   @override
@@ -110,6 +114,13 @@ class _WorkflowBackend extends FakeBackend {
           contactId: contact.id)
     ];
   }
+}
+
+Future<void> _expandOrderDetails(WidgetTester tester) async {
+  final details = find.text('Дополнительные данные');
+  await tester.ensureVisible(details);
+  await tester.tap(details);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -172,11 +183,11 @@ void main() {
     await tester.pumpAndSettle();
     final screen =
         tester.widget<CreateOrderScreen>(find.byType(CreateOrderScreen));
-    expect(screen.args!.contact.id, 1);
+    expect(screen.args!.contact!.id, 1);
     expect(screen.args!.conversationId, 1);
     expect(find.byKey(const ValueKey('order-client-picker')), findsOneWidget);
-    expect(find.text(screen.args!.contact.displayName), findsOneWidget);
-    expect(screen.args!.contact.primaryPhone,
+    expect(find.text(screen.args!.contact!.displayName), findsOneWidget);
+    expect(screen.args!.contact!.primaryPhone,
         (await backend.getContact(1)).primaryPhone);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -191,27 +202,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNWidgets(2));
+      expect(
+          find.byKey(const ValueKey('order-work-group-field')), findsNothing);
+      expect(find.byType(DropdownButtonFormField<int>), findsNothing);
       await tester.enterText(
           find.byType(TextFormField).first, 'Новый реальный заказ');
-      final group = find.byKey(const ValueKey('order-work-group-field'));
-      await tester.ensureVisible(group);
-      await tester.tap(group);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Основные мастера').last);
-      await tester.pumpAndSettle();
-      final district = find.byType(DropdownButtonFormField<int>);
-      await tester.ensureVisible(district);
-      await tester.tap(district);
-      await tester.pumpAndSettle();
-      final districts = await tester.runAsync(() => backend.districts());
-      await tester.tap(find.text(districts!.first.name).last);
-      await tester.pumpAndSettle();
-      final address = find.byKey(const ValueKey('order-address-field'));
-      await tester.ensureVisible(address);
-      await tester.enterText(address, 'Ош, улица Ленина 10');
       tester.testTextInput.hide();
       await tester.pump();
       if (withPhoto) {
+        await _expandOrderDetails(tester);
         final addPhoto = find.text('Добавить фото');
         await tester.ensureVisible(addPhoto);
         await tester.tap(addPhoto);
@@ -230,6 +230,8 @@ void main() {
         expect(backend.uploadAttempts, 2);
       }
       expect(backend.createdCount, 1);
+      expect(backend.createdDefaults,
+          (workGroup: MasterGroup.primary, districtId: 1));
       expect(find.byType(OrdersScreen), findsOneWidget);
       expect(find.byType(CreateOrderScreen), findsNothing);
       expect(find.text('Заказ создан'), findsOneWidget);
@@ -301,6 +303,7 @@ void main() {
             locationAddress: 'Ош, улица клиента, 10'));
     await tester.tap(find.byTooltip('Создать заказ'));
     await tester.pumpAndSettle();
+    await _expandOrderDetails(tester);
     final address = tester.widget<TextFormField>(
         find.byKey(const ValueKey('order-address-field')));
     expect(address.initialValue, 'Ош, улица клиента, 10');
@@ -338,6 +341,7 @@ void main() {
             longitude: 0));
     await tester.tap(find.byTooltip('Создать заказ'));
     await tester.pumpAndSettle();
+    await _expandOrderDetails(tester);
     expect(
         tester
             .widget<TextFormField>(

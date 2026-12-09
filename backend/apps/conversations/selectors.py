@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
@@ -33,7 +33,7 @@ def conversation_list(user: User) -> QuerySet:
         .filter(is_archived=False)
         .select_related("contact", "instance")
         .annotate(verified_peer_name=Subquery(peer), latest_order_status=Subquery(latest_order))
-        .order_by("-last_message_at", "-id")
+        .order_by(F("last_message_at").desc(nulls_last=True), "-id")
     )
 
 

@@ -9,6 +9,7 @@ import '../../core/errors/problem.dart';
 import '../../core/models/models.dart';
 import '../../core/session/session_controller.dart';
 import '../../core/time/bishkek_time.dart';
+import 'chat_appearance.dart';
 import 'chat_screen.dart';
 import 'order_status_avatar.dart';
 
@@ -24,6 +25,7 @@ class _ChatsState extends ConsumerState<ChatsScreen>
   List<Conversation> _chats = [];
   Timer? _timer;
   bool _loading = false, _active = true;
+  bool _refreshQueued = false, _forceRefreshQueued = false;
   bool _searchVisible = false;
   String _query = '', _error = '';
   @override
@@ -39,7 +41,7 @@ class _ChatsState extends ConsumerState<ChatsScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
-    if (_active) _load();
+    if (_active) _load(force: true);
   }
 
   @override
@@ -50,7 +52,11 @@ class _ChatsState extends ConsumerState<ChatsScreen>
   }
 
   Future<void> _load({bool force = false}) async {
-    if (_loading) return;
+    if (_loading) {
+      _refreshQueued = true;
+      _forceRefreshQueued = _forceRefreshQueued || force;
+      return;
+    }
     _loading = true;
     try {
       final backend = ref.read(backendProvider);
@@ -67,6 +73,12 @@ class _ChatsState extends ConsumerState<ChatsScreen>
       if (mounted) setState(() => _error = 'Не удалось загрузить чаты');
     } finally {
       _loading = false;
+      if (mounted && _refreshQueued) {
+        final force = _forceRefreshQueued;
+        _refreshQueued = false;
+        _forceRefreshQueued = false;
+        unawaited(_load(force: force));
+      }
     }
   }
 
@@ -136,8 +148,8 @@ class _ChatsState extends ConsumerState<ChatsScreen>
     final isAdmin = ref.watch(sessionControllerProvider).isAdmin;
     final theme = ThemeData.light().copyWith(
       scaffoldBackgroundColor: Colors.white,
-      colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff4caf50), surface: Colors.white),
+      colorScheme:
+          ColorScheme.fromSeed(seedColor: chatAccent, surface: Colors.white),
       appBarTheme: const AppBarTheme(
           backgroundColor: Colors.white,
           foregroundColor: Color(0xff444444),
@@ -152,15 +164,19 @@ class _ChatsState extends ConsumerState<ChatsScreen>
         .toList();
     final sidebar = Column(children: [
       Container(
-          height: 64,
+          height: 60,
           alignment: Alignment.centerLeft,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: Color(0xffdddddd)))),
+              color: chatChrome,
+              border: Border(bottom: BorderSide(color: chatLine))),
           child: Row(children: [
             const Expanded(
-                child: Text('WhatsApp',
-                    style: TextStyle(fontSize: 20, color: Color(0xff333333)))),
+                child: Text('Переписки',
+                    style: TextStyle(
+                        fontSize: 20,
+                        color: chatInk,
+                        fontWeight: FontWeight.w700))),
             IconButton(
                 tooltip: _searchVisible ? 'Закрыть поиск' : 'Поиск',
                 onPressed: () {
@@ -171,14 +187,14 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                   if (!_searchVisible) FocusScope.of(context).unfocus();
                 },
                 icon: Icon(_searchVisible ? Icons.close : Icons.search,
-                    color: const Color(0xff1d75dd))),
+                    color: chatAccent)),
             IconButton(
                 tooltip: 'Контакты',
                 onPressed: () => context.push('/more/contacts'),
                 icon: const Icon(Icons.add, color: Colors.grey)),
             IconButton(
                 tooltip: 'Звонки',
-                onPressed: () => context.go('/calls'),
+                onPressed: () => context.push('/calls'),
                 icon:
                     const Icon(Icons.phone_outlined, color: Color(0xff1d75dd))),
           ])),
@@ -218,7 +234,7 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                         final c = list[i];
                         return Material(
                             color: widget.conversationId == c.id
-                                ? const Color(0xffeeeeee)
+                                ? chatSelection
                                 : Colors.white,
                             child: InkWell(
                               onTap: () => wide
@@ -228,13 +244,12 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                                   isAdmin ? () => _archiveChat(c) : null,
                               child: Padding(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 16),
+                                      horizontal: 14, vertical: 11),
                                   child: Row(children: [
                                     OrderStatusAvatar(
-                                        radius: 25,
+                                        radius: 22,
                                         status: c.latestOrderStatus,
-                                        backgroundColor:
-                                            const Color(0xffe0e0e0),
+                                        backgroundColor: chatMuted,
                                         backgroundImage: c.avatarUrl.isNotEmpty
                                             ? CachedNetworkImageProvider(
                                                 c.avatarUrl)
@@ -244,7 +259,7 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                                                 ? Icons.group
                                                 : Icons.person,
                                             color: Colors.white,
-                                            size: 34)),
+                                            size: 26)),
                                     const SizedBox(width: 12),
                                     Expanded(
                                         child: Column(
@@ -255,15 +270,16 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
-                                                  fontSize: 16,
-                                                  color: Color(0xff333333))),
-                                          const SizedBox(height: 7),
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: chatInk)),
+                                          const SizedBox(height: 4),
                                           Text(_preview(c.lastMessagePreview),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                   fontSize: 14,
-                                                  color: Color(0xff888888)))
+                                                  color: chatMuted))
                                         ])),
                                     const SizedBox(width: 8),
                                     Column(
@@ -280,7 +296,7 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                                                 padding:
                                                     const EdgeInsets.all(5),
                                                 decoration: const BoxDecoration(
-                                                    color: Color(0xfff44336),
+                                                    color: chatAccent,
                                                     shape: BoxShape.circle),
                                                 child: Text('${c.unreadCount}',
                                                     style: const TextStyle(
@@ -306,10 +322,13 @@ class _ChatsState extends ConsumerState<ChatsScreen>
                             width: 1, color: Color(0xffdddddd)),
                         Expanded(
                             child: widget.conversationId == null
-                                ? const Center(
-                                    child: Text('Выберите чат',
-                                        style: TextStyle(
-                                            color: Colors.grey, fontSize: 18)))
+                                ? const ChatWallpaper(
+                                    child: Center(
+                                      child: Text('Выберите чат',
+                                          style: TextStyle(
+                                              color: chatMuted, fontSize: 16)),
+                                    ),
+                                  )
                                 : ChatScreen(
                                     key: ValueKey(widget.conversationId),
                                     conversationId: widget.conversationId!)),

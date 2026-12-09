@@ -41,7 +41,7 @@ Order orderFixture() => Order.fromJson({
     });
 
 void main() {
-  testWidgets('busy master cannot be selected', (tester) async {
+  testWidgets('busy master can be selected', (tester) async {
     final backend = AssignmentBackend();
     await tester.pumpWidget(ProviderScope(
       overrides: [backendProvider.overrideWithValue(backend)],
@@ -59,7 +59,7 @@ void main() {
     );
 
     expect(freeTile.onTap, isNotNull);
-    expect(busyTile.onTap, isNull);
+    expect(busyTile.onTap, isNotNull);
     expect(find.text('1 заказ в работе'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

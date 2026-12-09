@@ -75,3 +75,18 @@ class IdempotencyRecord(models.Model):
             models.UniqueConstraint(fields=["user", "key"], name="idempotency_user_key_unique"),
         ]
         indexes = [models.Index(fields=["expires_at"], name="idempotency_expires_idx")]
+
+
+class AssistantMonthlyUsage(models.Model):
+    """Deployment-wide assistant budget, stored in nanodollars."""
+
+    month = models.DateField(primary_key=True)
+    spent = models.PositiveBigIntegerField(default=0)
+    reserved = models.PositiveBigIntegerField(default=0)
+    requests = models.PositiveIntegerField(default=0)
+
+
+class AssistantChat(models.Model):
+    user = models.OneToOneField("accounts.User", on_delete=models.CASCADE, primary_key=True)
+    revision = models.PositiveBigIntegerField(default=0)
+    messages = models.JSONField(default=list)

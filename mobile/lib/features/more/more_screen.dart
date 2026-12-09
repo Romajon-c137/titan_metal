@@ -27,6 +27,14 @@ class MoreScreen extends ConsumerWidget {
           const SizedBox(height: AppSpacing.m),
           if (session.isAdmin)
             ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('ИИ-помощник'),
+              subtitle: const Text('Отчёт по завершённым заказам'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push(AppRoutes.assistant),
+            ),
+          if (session.isAdmin)
+            ListTile(
               leading: const Icon(Icons.admin_panel_settings_outlined),
               title: const Text('Администрирование'),
               subtitle: const Text('Компания, сотрудники и доступы'),
@@ -40,6 +48,12 @@ class MoreScreen extends ConsumerWidget {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => context.push('${AppRoutes.more}/contacts'),
             ),
+          ListTile(
+            leading: const Icon(Icons.mark_email_unread_outlined),
+            title: const Text('Запросы'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(AppRoutes.requests),
+          ),
           const Divider(height: 1),
           ListTile(
             leading: const Icon(Icons.info_outline),

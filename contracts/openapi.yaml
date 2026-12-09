@@ -254,15 +254,21 @@ paths:
     get:
       tags: [chats]
       operationId: conversationMessages
+      parameters:
+        - name: before_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+          description: ID самого старого сообщения из предыдущей страницы.
       responses:
         '200':
-          description: Последние 200 сообщений, новые первыми; скрытые для пользователя исключены
+          description: До 200 сообщений, новые первыми. Скрытые для пользователя исключены.
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   results: { type: array, items: { $ref: '#/components/schemas/ChatMessage' } }
+                  next_before_id: { type: integer, nullable: true }
     post:
       tags: [chats]
       operationId: sendChatMessage
@@ -818,7 +824,7 @@ paths:
       description: |
         Только admin. new → in_progress или передача in_progress другому сотруднику.
         422 — assignee не активный сотрудник организации / тот же исполнитель.
-        409 employee_has_active_order — у выбранного уже есть заказ в работе (meta.active_order_ids).
+        Сотруднику можно назначить заказ, даже если у него уже есть заказы в работе.
       parameters:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -847,10 +853,12 @@ paths:
         - $ref: '#/components/parameters/Id'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ReasonBody' }
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
       responses:
         '200':
           description: Снят
@@ -1512,6 +1520,7 @@ components:
         - created_at
         - allowed_actions
         - description
+        - length_meters
         - address
         - contact
         - conversation_id
@@ -1581,6 +1590,9 @@ components:
           description: '[full] Дополнительный заказ, выданный сверх лимита по запросу extra_order.'
         pending_request_kinds:
           description: 'full — все ожидающие запросы по заказу; limited — только свои (например, ["extra_order"] = «запрос отправлен»).'
+        length_meters:
+          type: [string, 'null']
+          description: '[full] Длина в метрах, десятичная строка с точкой.'
         final_amount:
           type: [integer, 'null']
           minimum: 0
@@ -1708,6 +1720,10 @@ components:
         title: { type: string, minLength: 3, maxLength: 120 }
         work_group: { $ref: '#/components/schemas/MasterGroup' }
         description: { type: string, maxLength: 2000, default: '' }
+        length_meters:
+          type: [string, 'null']
+          pattern: '^[0-9]{1,8}(\.[0-9]{1,2})?$'
+          description: 'Положительный метраж, до двух знаков после точки.'
         district_id: { type: integer, format: int64 }
         address: { type: string, minLength: 3, maxLength: 300 }
         contact_id: { type: integer, format: int64 }
@@ -1725,6 +1741,10 @@ components:
         title: { type: string, minLength: 3, maxLength: 120 }
         work_group: { $ref: '#/components/schemas/MasterGroup' }
         description: { type: string, maxLength: 2000 }
+        length_meters:
+          type: [string, 'null']
+          pattern: '^[0-9]{1,8}(\.[0-9]{1,2})?$'
+          description: 'Положительный метраж, до двух знаков после точки.'
         district_id: { type: integer, format: int64 }
         address: { type: string, minLength: 3, maxLength: 300 }
         contact_id: { type: integer, format: int64 }

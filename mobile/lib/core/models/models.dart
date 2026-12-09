@@ -356,6 +356,7 @@ class Order {
     required this.advanceAmount,
     required this.employeeAmount,
     this.finalAmount,
+    this.lengthMeters,
   });
 
   final int id;
@@ -389,6 +390,7 @@ class Order {
   final int? totalAmount;
   final int? advanceAmount;
   final int? employeeAmount;
+  final String? lengthMeters;
 
   bool get isFull => access == OrderAccess.full;
 
@@ -437,6 +439,7 @@ class Order {
           ?.map((e) => RequestKindX.parse(e as String))
           .toList(),
       finalAmount: (j['final_amount'] as num?)?.toInt(),
+      lengthMeters: j['length_meters']?.toString(),
       totalAmount: (j['total_amount'] as num?)?.toInt(),
       advanceAmount: (j['advance_amount'] as num?)?.toInt(),
       employeeAmount: (j['employee_amount'] as num?)?.toInt(),

@@ -85,6 +85,8 @@ class RealtimeClient {
       if (_lastSeq <= 0) {
         _lastSeq = latestSeq;
         _saveCursor(latestSeq);
+        _onEvent(RealtimeEvent(
+            seq: latestSeq, type: 'resync_required', data: const {}));
       }
 
       final base = Uri.parse(_dio.options.baseUrl);

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import mimetypes
 
+from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.http import FileResponse
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
@@ -115,9 +117,27 @@ class MessagesView(APIView):
     parser_classes = (JSONParser, MultiPartParser)
 
     def get(self, request: Request, pk: int) -> Response:
-        qs = messages_for(request.user, pk)[:200]
+        qs = messages_for(request.user, pk).annotate(
+            message_time=Coalesce("provider_timestamp", "created_at")
+        )
+        before_id = request.query_params.get("before_id")
+        if before_id is not None:
+            if not before_id.isascii() or not before_id.isdecimal() or len(before_id) > 19:
+                raise ValidationFailed(
+                    {"before_id": [{"code": "invalid", "message": "Неверный курсор истории"}]}
+                )
+            before_id = int(before_id)
+            anchor = qs.filter(pk=before_id).values_list("message_time", flat=True).first()
+            if anchor is None:
+                return Response({"results": [], "next_before_id": None})
+            qs = qs.filter(Q(message_time__lt=anchor) | Q(message_time=anchor, pk__lt=before_id))
+        page = list(qs[:201])
+        results = page[:200]
         return Response(
-            {"results": MessageSerializer(qs, many=True, context={"request": request}).data}
+            {
+                "results": MessageSerializer(results, many=True, context={"request": request}).data,
+                "next_before_id": results[-1].pk if len(page) > 200 else None,
+            }
         )
 
     @idempotent

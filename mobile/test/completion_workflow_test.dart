@@ -30,7 +30,8 @@ Order fixture({int? finalAmount}) => Order.fromJson({
       'final_amount': finalAmount,
     });
 
-Order fullOrderFixture() => Order.fromJson({
+Order fullOrderFixture({List<String> allowedActions = const []}) =>
+    Order.fromJson({
       'id': 16,
       'number': 1048,
       'status': 'in_progress',
@@ -45,7 +46,7 @@ Order fullOrderFixture() => Order.fromJson({
         'primary_phone': '+996555430820',
       },
       'assignee': {'id': 2, 'full_name': 'Исполнитель'},
-      'allowed_actions': <String>[],
+      'allowed_actions': allowedActions,
     });
 
 class ReportBackend extends HttpBackend {
@@ -101,6 +102,19 @@ class ReviewBackend extends FakeBackend {
 }
 
 class InProgressBackend extends FakeBackend {
+  int? unassignedOrderId;
+
+  @override
+  Future<Order> getOrder(int id) async =>
+      fullOrderFixture(allowedActions: ['unassign']);
+
+  @override
+  Future<Order> unassignOrder({required int id, String reason = ''}) async {
+    expect(reason, isEmpty);
+    unassignedOrderId = id;
+    return fullOrderFixture();
+  }
+
   @override
   Future<List<Order>> listOrders(
           {Set<OrderStatus>? statuses,
@@ -167,10 +181,31 @@ class NewOrdersBottomBackend extends FakeBackend {
 }
 
 void main() {
+  testWidgets('administrator confirms unassignment without a reason',
+      (tester) async {
+    final backend = InProgressBackend();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [backendProvider.overrideWithValue(backend)],
+      child: const MaterialApp(home: OrderDetailsScreen(orderId: 16)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Снять с заказа'));
+    await tester.tap(find.text('Снять с заказа'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextFormField), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Снять'));
+    await tester.pumpAndSettle();
+    expect(backend.unassignedOrderId, 16);
+  });
+
   testWidgets('order card shows assigned master', (tester) async {
     await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: OrderCard(order: fixture()))));
-    expect(find.text('Мастер: Исполнитель'), findsOneWidget);
+    expect(
+      find.descendant(
+          of: find.byType(OrderCard), matching: find.text('Исполнитель')),
+      findsOneWidget,
+    );
     expect(find.byType(StaffAvatar), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -181,7 +216,8 @@ void main() {
         home: Scaffold(body: OrderCard(order: fullOrderFixture()))));
 
     expect(find.text('Монтаж окон'), findsOneWidget);
-    expect(find.text('#1048'), findsOneWidget);
+    expect(find.text('02.10 | 1048#'), findsOneWidget);
+    expect(find.textContaining('Создан'), findsNothing);
     expect(find.textContaining('Заказ #'), findsNothing);
     expect(find.byType(ClientAvatar), findsNothing);
 
@@ -209,10 +245,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Все мастера'), findsOneWidget);
-    expect(find.text('Исполнитель'), findsOneWidget);
-    await tester.tap(find.text('Исполнитель'));
+    final masterFilter = find.widgetWithText(ChoiceChip, 'Исполнитель');
+    expect(masterFilter, findsOneWidget);
+    await tester.tap(masterFilter);
     await tester.pumpAndSettle();
-    expect(find.text('Мастер: Исполнитель'), findsOneWidget);
+    expect(
+      find.descendant(
+          of: find.byType(OrderCard), matching: find.text('Исполнитель')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

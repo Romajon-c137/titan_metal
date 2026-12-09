@@ -98,6 +98,23 @@ class EmployeeAccessTests(TestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.assignee_id, street_employee.id)
 
+    def test_admin_can_unassign_without_a_reason(self):
+        from rest_framework.test import APIClient
+
+        services.take_order(actor=self.employee, order_id=self.order.id)
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        response = client.post(
+            f"/api/v1/orders/{self.order.id}/unassign",
+            HTTP_X_FORWARDED_PROTO="https",
+            HTTP_IDEMPOTENCY_KEY="718b6ce9-0ab8-4735-b1bb-ee2678d97bfe",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "new")
+        self.assertIsNone(self.order.assignee_id)
+
     def test_employee_cannot_cancel_or_edit_and_request_needs_admin_approval(self):
         services.take_order(actor=self.employee, order_id=self.order.id)
         with self.assertRaises(Forbidden):

@@ -3,7 +3,9 @@ import 'package:custom_messenger/app/env.dart';
 import 'package:custom_messenger/app/router.dart';
 import 'package:custom_messenger/core/data/backend_provider.dart';
 import 'package:custom_messenger/core/session/session_controller.dart';
+import 'package:custom_messenger/features/calls/staff_calls_screen.dart';
 import 'package:custom_messenger/features/chats/chats_screen.dart';
+import 'package:custom_messenger/features/orders/create_order_screen.dart';
 import 'package:custom_messenger/features/orders/orders_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +37,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ChatsScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Звонки'));
+    await tester.pumpAndSettle();
+    expect(find.byType(StaffCallsScreen), findsOneWidget);
+    expect(find.text('Ещё'), findsOneWidget);
+    await tester.tap(find.text('Пропущенные'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 1);
+    await tester.drag(find.byType(TabBarView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 2);
+    router.push(AppRoutes.createOrderFromCall,
+        extra: const CreateOrderArgs.fromPhone('0555444333'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CreateOrderScreen), findsOneWidget);
+    expect(find.text('0555444333'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(StaffCallsScreen), findsOneWidget);
+    await tester.tap(find.text('Чаты'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatsScreen), findsOneWidget);
+    expect(find.byType(StaffCallsScreen), findsNothing);
     router.go(AppRoutes.orders);
     await tester.pumpAndSettle();
     expect(find.byType(OrdersScreen), findsOneWidget);
@@ -44,7 +69,7 @@ void main() {
   });
 
   testWidgets(
-      'employee can open requests but cannot create orders or edit contacts',
+      'employee can open calls and requests but cannot create orders or edit contacts',
       (tester) async {
     final backend = FakeBackend();
     final container = ProviderContainer(overrides: [
@@ -68,9 +93,10 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, AppRoutes.requests);
     router.go(AppRoutes.calls);
     await tester.pumpAndSettle();
-    expect(router.routeInformationProvider.value.uri.path, AppRoutes.chats);
+    expect(router.routeInformationProvider.value.uri.path, AppRoutes.calls);
     for (final path in [
       AppRoutes.createOrder,
+      AppRoutes.createOrderFromCall,
       AppRoutes.contactEdit(1),
       '/more/contacts',
       AppRoutes.administration

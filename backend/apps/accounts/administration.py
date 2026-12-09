@@ -216,27 +216,6 @@ def save_staff(actor, data, pk=None):
         organization_id=actor.organization_id, pbx_extension=extension
     ).exclude(pk=user.pk).exists():
         raise Conflict(code="extension_in_use", title="Этот внутренний номер уже назначен")
-    if extension and extension != user.pbx_extension:
-        active_contact_ids = Order.objects.filter(
-            assignee=user, status="in_progress"
-        ).values_list("contact_id", flat=True)
-        route_conflict = (
-            Order.objects.filter(
-                organization_id=actor.organization_id,
-                contact_id__in=active_contact_ids,
-                status="in_progress",
-                assignee__is_active=True,
-            )
-            .exclude(assignee=user)
-            .exclude(assignee__pbx_extension="")
-            .exclude(assignee__pbx_extension=extension)
-            .exists()
-        )
-        if route_conflict:
-            raise Conflict(
-                code="contact_has_active_pbx_route",
-                title="У активного клиента уже есть другой внутренний номер",
-            )
     revoke = pk is not None and any(
         key in data and data[key] != getattr(user, key)
         for key in ("phone", "role", "work_group", "is_active")

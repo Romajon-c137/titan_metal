@@ -6,6 +6,7 @@ import 'package:record/record.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:geolocator/geolocator.dart';
 import 'audio_message_player.dart';
+import 'chat_appearance.dart';
 import '../../design_system/widgets/photo_viewer.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -43,6 +44,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   Future<List<ChatMessage>>? _future;
+  List<ChatMessage> _latestMessages = const [];
+  List<ChatMessage> _olderMessages = const [];
+  int? _nextBeforeId;
+  bool _loadingOlder = false;
+  bool _refreshQueued = false;
+  bool _forceRefreshQueued = false;
   bool _sending = false;
   bool _loadingMessages = false;
   final _recorder = AudioRecorder();
@@ -57,6 +64,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   String _avatarUrl = '';
   String _connectionState = '';
   int? _lastMessageId;
+  int _lastReadIncomingId = 0;
   int? _contactId;
   bool _showNewMessages = false;
   bool _contactBusy = false, _callBusy = false;
@@ -71,9 +79,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    final backend = ref.read(backendProvider);
-    if (backend is HttpBackend)
-      backend.markChatRead(widget.conversationId).catchError((Object _) {});
     _poll = Timer.periodic(const Duration(seconds: 45), (_) {
       if (_appActive &&
           ModalRoute.of(context)?.isCurrent != false &&
@@ -190,23 +195,156 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  Future<void> _draftOrder() async {
+    final backend = ref.read(backendProvider);
+    if (_contactBusy || backend is! HttpBackend) return;
+    setState(() => _contactBusy = true);
+    try {
+      final draft = await backend.assistantOrderDraft(widget.conversationId);
+      if (!mounted) return;
+      final contactId = (draft['contact_id'] as num?)?.toInt();
+      final contact =
+          contactId == null ? null : await backend.getContact(contactId);
+      if (!mounted) return;
+      await context.push(
+        AppRoutes.createOrder,
+        extra: CreateOrderArgs.fromAssistant(
+          contact: contact,
+          conversationId: widget.conversationId,
+          draft: (
+            title: draft['title'] as String,
+            description: draft['description'] as String,
+            address: draft['address'] as String,
+            amount: (draft['total_amount'] as num?)?.toInt(),
+          ),
+        ),
+      );
+    } on Problem catch (error) {
+      if (mounted) _notice(error.userMessage);
+    } finally {
+      if (mounted) setState(() => _contactBusy = false);
+    }
+  }
+
   void _load({bool force = false}) {
-    if (!mounted || _loadingMessages) return;
+    if (!mounted) return;
+    if (_loadingMessages) {
+      _refreshQueued = true;
+      _forceRefreshQueued = _forceRefreshQueued || force;
+      return;
+    }
     _loadingMessages = true;
     final backend = ref.read(backendProvider);
     if (force && backend is HttpBackend) {
       backend.invalidateMessagesCache(widget.conversationId);
     }
-    final future = backend.messagesFor(widget.conversationId);
-    _future = future.whenComplete(() => _loadingMessages = false);
+    final future = _loadLatest().whenComplete(() {
+      _loadingMessages = false;
+      if (_refreshQueued) {
+        final force = _forceRefreshQueued;
+        _refreshQueued = false;
+        _forceRefreshQueued = false;
+        scheduleMicrotask(() => _load(force: force));
+      }
+    });
+    _future = future;
     future.then((messages) {
-      if (messages.every((message) => message.status != 'pending')) {
+      if (messages.every(
+          (message) => !['pending', 'sending'].contains(message.status))) {
         _sendStatusPoll?.cancel();
         _sendStatusPoll = null;
       }
       _handleRecipientErrors(messages);
     }).catchError((Object _) {});
     setState(() {});
+  }
+
+  Future<List<ChatMessage>> _loadLatest() async {
+    final backend = ref.read(backendProvider);
+    if (backend is HttpBackend) {
+      final page = await backend.messagePage(widget.conversationId);
+      _markRead(backend, page.messages);
+      if (page.messages.isEmpty) {
+        _olderMessages = const [];
+        _nextBeforeId = null;
+      } else if (_olderMessages.isEmpty && !_loadingOlder) {
+        _nextBeforeId = page.nextBeforeId;
+      } else if (page.messages.isNotEmpty) {
+        final oldest = page.messages.first;
+        final rolledOff = _latestMessages.where((message) =>
+            message.createdAt.isBefore(oldest.createdAt) ||
+            (message.createdAt == oldest.createdAt && message.id < oldest.id));
+        _olderMessages = [..._olderMessages, ...rolledOff];
+      }
+      _latestMessages = page.messages;
+    } else {
+      _latestMessages = await backend.messagesFor(widget.conversationId);
+    }
+    return _loadedMessages;
+  }
+
+  void _markRead(HttpBackend backend, List<ChatMessage> messages) {
+    if (!mounted || !_appActive || ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    final newestIncomingId = messages.fold(
+        _lastReadIncomingId,
+        (latest, message) => message.direction == 'in' && message.id > latest
+            ? message.id
+            : latest);
+    if (newestIncomingId == _lastReadIncomingId) return;
+    final previous = _lastReadIncomingId;
+    _lastReadIncomingId = newestIncomingId;
+    unawaited(
+        backend.markChatRead(widget.conversationId).catchError((Object _) {
+      if (_lastReadIncomingId == newestIncomingId)
+        _lastReadIncomingId = previous;
+    }));
+  }
+
+  List<ChatMessage> get _loadedMessages {
+    final byId = {
+      for (final message in _olderMessages) message.id: message,
+      for (final message in _latestMessages) message.id: message,
+    };
+    return byId.values.toList()
+      ..sort((a, b) {
+        final byDate = a.createdAt.compareTo(b.createdAt);
+        return byDate != 0 ? byDate : a.id.compareTo(b.id);
+      });
+  }
+
+  Future<void> _loadOlder() async {
+    final backend = ref.read(backendProvider);
+    final before = _nextBeforeId;
+    if (backend is! HttpBackend || before == null || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      final page =
+          await backend.messagePage(widget.conversationId, beforeId: before);
+      if (!mounted || _latestMessages.isEmpty) return;
+      final position = _scroll.hasClients ? _scroll.position : null;
+      final previousExtent = position?.maxScrollExtent;
+      final previousOffset = position?.pixels;
+      setState(() {
+        _olderMessages = [...page.messages, ..._olderMessages];
+        _nextBeforeId = page.nextBeforeId;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_scroll.hasClients ||
+            previousOffset == null ||
+            previousExtent == null) return;
+        final current = _scroll.position;
+        current.jumpTo(
+            (previousOffset + current.maxScrollExtent - previousExtent)
+                .clamp(current.minScrollExtent, current.maxScrollExtent));
+      });
+    } on Problem catch (error) {
+      _notice(error.userMessage);
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
   }
 
   void _handleRecipientErrors(List<ChatMessage> messages) {
@@ -713,7 +851,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _appActive = state == AppLifecycleState.resumed;
     if (state != AppLifecycleState.resumed && _recording)
       _stopVoice(cancel: true);
-    if (state == AppLifecycleState.resumed) _load();
+    if (state == AppLifecycleState.resumed) _load(force: true);
   }
 
   @override
@@ -726,12 +864,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _loadTitle();
       }
     });
+    final wide = MediaQuery.sizeOf(context).width >= 850;
+    final hasDraft = _input.text.trim().isNotEmpty;
+    final composerBottomSpacing = wide ? 24.0 : 22.0;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: chatChrome,
       appBar: AppBar(
-          toolbarHeight: 64,
-          automaticallyImplyLeading: MediaQuery.sizeOf(context).width < 850,
-          shape: const Border(bottom: BorderSide(color: Color(0xffdddddd))),
+          backgroundColor: chatChrome,
+          foregroundColor: chatInk,
+          toolbarHeight: 60,
+          automaticallyImplyLeading: !wide,
+          shape: const Border(bottom: BorderSide(color: chatLine)),
           title: InkWell(
               onTap:
                   _contactBusy || !ref.watch(sessionControllerProvider).isAdmin
@@ -740,8 +883,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               borderRadius: BorderRadius.circular(12),
               child: Row(children: [
                 CircleAvatar(
-                    radius: 20,
-                    backgroundColor: const Color(0xffe0e0e0),
+                    radius: 19,
+                    backgroundColor: chatAccent,
                     backgroundImage: _avatarUrl.isNotEmpty
                         ? CachedNetworkImageProvider(_avatarUrl)
                         : null,
@@ -765,8 +908,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                               : _phone.isEmpty
                                   ? 'Переписка в WhatsApp'
                                   : _phone,
-                          style: const TextStyle(
-                              fontSize: 12, color: Color(0xff718096))),
+                          style:
+                              const TextStyle(fontSize: 12, color: chatMuted)),
                     ])),
               ])),
           actions: [
@@ -780,6 +923,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.call_outlined),
                   onPressed: _callBusy ? null : _callClient),
+            if (ref.watch(sessionControllerProvider).isAdmin &&
+                ref.watch(backendProvider) is HttpBackend &&
+                !_isGroup)
+              IconButton(
+                tooltip: 'Черновик заказа из переписки',
+                icon: _contactBusy
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.auto_awesome_outlined),
+                onPressed: _contactBusy ? null : _draftOrder,
+              ),
             if (ref.watch(sessionControllerProvider).isAdmin)
               IconButton(
                   tooltip: 'Создать заказ',
@@ -792,91 +948,104 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         child: Column(
           children: [
             Expanded(
-              child: FutureBuilder<List<ChatMessage>>(
-                future: _future,
-                builder: (_, snap) {
-                  if (!snap.hasData &&
-                      snap.connectionState != ConnectionState.done)
-                    return const AppLoader();
-                  if (snap.hasError)
-                    return Center(
-                        child: TextButton(
-                            onPressed: _load,
-                            child: const Text(
-                                'Не удалось загрузить чат. Повторить')));
-                  final list = snap.data ?? const <ChatMessage>[];
-                  if (list.isEmpty)
-                    return const Center(
-                        child: Text(
-                            'Начните общение: напишите или отправьте голосовое',
-                            textAlign: TextAlign.center));
-                  if (list.last.id != _lastMessageId) {
-                    final nearBottom = !_scroll.hasClients ||
-                        _scroll.position.extentAfter < 100;
-                    if (_lastMessageId == null || nearBottom) {
-                      _scrollBottom();
-                    } else {
-                      _showNewMessages = true;
-                    }
-                    _lastMessageId = list.last.id;
-                  }
-                  return Column(children: [
-                    Expanded(
-                        child: ListView.builder(
-                      controller: _scroll,
-                      padding: EdgeInsets.symmetric(
-                          horizontal:
-                              MediaQuery.sizeOf(context).width >= 850 ? 60 : 16,
-                          vertical: 24),
-                      itemCount: list.length,
-                      itemBuilder: (_, i) => Column(children: [
-                        if (i == 0 ||
-                            DateFormat('yyyyMMdd').format(
-                                    bishkekTime(list[i - 1].createdAt)) !=
-                                DateFormat('yyyyMMdd')
-                                    .format(bishkekTime(list[i].createdAt)))
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Row(children: [
-                                const Expanded(child: Divider()),
-                                Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 16),
-                                    child: Text(
-                                        DateUtils.isSameDay(
-                                                bishkekTime(list[i].createdAt),
-                                                bishkekNow())
-                                            ? 'Сегодня'
-                                            : DateFormat('dd.MM.yyyy').format(
-                                                bishkekTime(list[i].createdAt)),
-                                        style: const TextStyle(
-                                            color: Colors.grey, fontSize: 12))),
-                                const Expanded(child: Divider()),
-                              ])),
-                        _SwipeToReply(
-                          key: ValueKey(list[i].id),
-                          onLongPress: () => _messageActions(list[i]),
-                          onReply: list[i].deletedAt == null &&
-                                  list[i].type != 'call'
-                              ? () => _replyToMessage(list[i])
-                              : null,
-                          child: _MessageBubble(msg: list[i]),
+              child: ChatWallpaper(
+                child: FutureBuilder<List<ChatMessage>>(
+                  future: _future,
+                  builder: (_, snap) {
+                    final list = _loadedMessages;
+                    if (list.isEmpty &&
+                        !snap.hasData &&
+                        snap.connectionState != ConnectionState.done)
+                      return const AppLoader();
+                    if (list.isEmpty && snap.hasError)
+                      return Center(
+                          child: TextButton(
+                              onPressed: () => _load(force: true),
+                              child: const Text(
+                                  'Не удалось загрузить чат. Повторить')));
+                    if (list.isEmpty)
+                      return const Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.sentiment_dissatisfied_outlined,
+                                size: 48, color: chatMuted),
+                            SizedBox(height: 12),
+                            Text(
+                              'Тут пока ничего нет',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: chatInk, fontSize: 16),
+                            ),
+                          ],
                         ),
-                      ]),
-                    )),
-                    if (_showNewMessages)
-                      TextButton.icon(
-                          onPressed: () {
-                            setState(() => _showNewMessages = false);
-                            _scrollBottom();
-                          },
-                          icon: const Icon(Icons.arrow_downward_rounded),
-                          label: const Text('Новые сообщения'))
-                  ]);
-                },
+                      );
+                    if (list.last.id != _lastMessageId) {
+                      final nearBottom = !_scroll.hasClients ||
+                          _scroll.position.extentAfter < 100;
+                      if (_lastMessageId == null || nearBottom) {
+                        _scrollBottom();
+                      } else {
+                        _showNewMessages = true;
+                      }
+                      _lastMessageId = list.last.id;
+                    }
+                    return Column(children: [
+                      if (_nextBeforeId != null)
+                        TextButton(
+                          onPressed: _loadingOlder ? null : _loadOlder,
+                          child: Text(_loadingOlder
+                              ? 'Загрузка истории…'
+                              : 'Загрузить предыдущие сообщения'),
+                        ),
+                      Expanded(
+                          child: ListView.builder(
+                        controller: _scroll,
+                        padding: EdgeInsets.symmetric(
+                            horizontal: wide ? 40 : 10, vertical: 16),
+                        itemCount: list.length,
+                        itemBuilder: (_, i) => Column(children: [
+                          if (i == 0 ||
+                              DateFormat('yyyyMMdd').format(
+                                      bishkekTime(list[i - 1].createdAt)) !=
+                                  DateFormat('yyyyMMdd')
+                                      .format(bishkekTime(list[i].createdAt)))
+                            _ChatDateLabel(date: list[i].createdAt),
+                          _SwipeToReply(
+                            key: ValueKey(list[i].id),
+                            onLongPress: () => _messageActions(list[i]),
+                            onReply: list[i].deletedAt == null &&
+                                    list[i].type != 'call'
+                                ? () => _replyToMessage(list[i])
+                                : null,
+                            child: _MessageBubble(
+                              msg: list[i],
+                              grouped: i > 0 &&
+                                  list[i - 1].direction == list[i].direction &&
+                                  list[i - 1].senderName ==
+                                      list[i].senderName &&
+                                  list[i - 1].type != 'call' &&
+                                  list[i]
+                                          .createdAt
+                                          .difference(list[i - 1].createdAt) <
+                                      const Duration(minutes: 3),
+                            ),
+                          ),
+                        ]),
+                      )),
+                      if (_showNewMessages)
+                        TextButton.icon(
+                            onPressed: () {
+                              setState(() => _showNewMessages = false);
+                              _scrollBottom();
+                            },
+                            icon: const Icon(Icons.arrow_downward_rounded),
+                            label: const Text('Новые сообщения'))
+                    ]);
+                  },
+                ),
               ),
             ),
-            const Divider(height: 1),
+            const Divider(height: 1, color: chatLine),
             if (_reply != null)
               ListTile(
                   dense: true,
@@ -892,7 +1061,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             if (_recording || _voicePath != null)
               SafeArea(
                   top: false,
-                  minimum: const EdgeInsets.only(bottom: 8),
+                  minimum: EdgeInsets.only(bottom: composerBottomSpacing),
                   child: Row(children: [
                     IconButton(
                         tooltip: 'Отменить',
@@ -928,15 +1097,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 top: false,
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                      MediaQuery.sizeOf(context).width >= 850 ? 48 : 6,
-                      10,
-                      MediaQuery.sizeOf(context).width >= 850 ? 48 : 6,
-                      18),
+                      wide ? 24 : 6, 8, wide ? 24 : 6, composerBottomSpacing),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       IconButton(
                         onPressed: _sending ? null : _showAttachSheet,
+                        color: chatAccent,
                         icon: const Icon(Icons.attach_file_rounded),
                         tooltip: 'Прикрепить',
                       ),
@@ -949,35 +1116,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           minLines: 1,
                           decoration: InputDecoration(
                               hintText: 'Введите сообщение …',
+                              filled: true,
+                              fillColor: Colors.white,
                               hintStyle: const TextStyle(
-                                  color: Color(0xff999999), fontSize: 15),
+                                  color: chatMuted, fontSize: 14),
                               contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 12),
+                                  horizontal: 16, vertical: 12),
                               enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(4),
-                                  borderSide: const BorderSide(
-                                      color: Color(0xffdddddd))),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(4))),
+                                  borderRadius: BorderRadius.circular(18),
+                                  borderSide:
+                                      const BorderSide(color: chatLine)),
+                              focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                  borderSide:
+                                      const BorderSide(color: chatAccent))),
                           onSubmitted: (_) => _sendText(),
                         ),
                       ),
                       const SizedBox(width: 6),
-                      IconButton(
-                        color: const Color(0xff888888),
-                        tooltip: _input.text.trim().isEmpty
-                            ? 'Записать голосовое'
-                            : 'Отправить',
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: chatAccent,
+                          foregroundColor: Colors.white,
+                        ),
+                        tooltip: !hasDraft ? 'Записать голосовое' : 'Отправить',
                         onPressed: _sending
                             ? null
-                            : _input.text.trim().isEmpty
+                            : !hasDraft
                                 ? _startVoice
                                 : _sendText,
                         icon: _sending
                             ? const _SendingShimmerIcon()
-                            : Icon(_input.text.trim().isEmpty
-                                ? Icons.mic_none
-                                : Icons.send),
+                            : Icon(!hasDraft ? Icons.mic_none : Icons.send),
                       ),
                     ],
                   ),
@@ -1244,9 +1414,39 @@ class _AttachButton extends StatelessWidget {
   }
 }
 
+class _ChatDateLabel extends StatelessWidget {
+  const _ChatDateLabel({required this.date});
+
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final local = bishkekTime(date);
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.only(top: 8, bottom: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: chatLine),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          DateUtils.isSameDay(local, bishkekNow())
+              ? 'Сегодня'
+              : DateFormat('dd.MM.yyyy').format(local),
+          style: const TextStyle(
+              color: chatMuted, fontSize: 11, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+}
+
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.msg});
+  const _MessageBubble({required this.msg, required this.grouped});
   final ChatMessage msg;
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
@@ -1278,31 +1478,36 @@ class _MessageBubble extends StatelessWidget {
     final timeAndStatus = Row(mainAxisSize: MainAxisSize.min, children: [
       Text(
         '${msg.editedAt != null ? 'изменено · ' : ''}${DateFormat('HH:mm').format(bishkekTime(msg.createdAt))}',
-        style: const TextStyle(color: Color(0xff888888), fontSize: 11),
+        style: const TextStyle(color: chatMuted, fontSize: 10),
       ),
       if (isMine) ...[
         const SizedBox(width: 4),
         Icon(_statusIcon(msg.status),
-            size: 15,
-            color:
-                msg.status == 'read' ? const Color(0xff26b6cd) : Colors.grey),
+            size: 14,
+            color: msg.status == 'read' ? const Color(0xff167aa3) : chatMuted),
       ],
     ]);
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 10),
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        margin: EdgeInsets.only(top: grouped ? 2 : 7, bottom: 1),
+        padding: const EdgeInsets.fromLTRB(10, 7, 10, 5),
         constraints: BoxConstraints(
             maxWidth: MediaQuery.of(context).size.width >= 850
-                ? 480
-                : MediaQuery.of(context).size.width * 0.78),
+                ? 440
+                : MediaQuery.of(context).size.width * 0.82),
         decoration: BoxDecoration(
-          color: isMine ? AppColors.primarySoft : const Color(0xfff2f6fb),
-          borderRadius: BorderRadius.circular(16),
+          color: isMine ? chatOutgoing : Colors.white,
+          border: Border.all(color: chatLine),
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(!isMine && !grouped ? 4 : 13),
+            topRight: Radius.circular(isMine && !grouped ? 4 : 13),
+            bottomLeft: const Radius.circular(13),
+            bottomRight: const Radius.circular(13),
+          ),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             if (msg.quotedText != null && msg.deletedAt == null)
               Container(
@@ -1316,7 +1521,10 @@ class _MessageBubble extends StatelessWidget {
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: const Color(0xff777777)))),
-            content,
+            Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1,
+                child: content),
             if (msg.sendError != null ||
                 msg.status == 'failed' ||
                 msg.status == 'unknown')
@@ -1362,7 +1570,7 @@ class _MessageBubble extends StatelessWidget {
                 ),
               )
             else
-              Align(alignment: Alignment.centerRight, child: timeAndStatus),
+              Row(mainAxisSize: MainAxisSize.min, children: [timeAndStatus]),
           ],
         ),
       ),
@@ -1372,14 +1580,14 @@ class _MessageBubble extends StatelessWidget {
   IconData _statusIcon(String s) {
     if (s == 'read') return Icons.done_all;
     if (s == 'delivered') return Icons.done_all;
-    if (s == 'sent' || s == 'sending') return Icons.done_all;
-    if (s == 'pending') return Icons.done;
+    if (s == 'sent') return Icons.done;
+    if (s == 'pending' || s == 'sending') return Icons.schedule;
     if (s == 'failed') return Icons.error_outline;
     return Icons.help_outline;
   }
 
   Widget _buildContent(BuildContext context, bool isMine) {
-    const color = Color(0xff333333);
+    const color = chatInk;
     if (msg.type == 'poll' && msg.deletedAt == null)
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Опрос',
@@ -1497,7 +1705,16 @@ class _MessageBubble extends StatelessWidget {
             mode: LaunchMode.externalApplication),
       );
     }
-    return Text(msg.text, style: TextStyle(color: color));
+    final label = switch (msg.type) {
+      'image' => 'Изображение недоступно',
+      'audio' || 'voice' => 'Аудио недоступно',
+      'video' => 'Видео недоступно',
+      'document' => 'Документ недоступен',
+      'location' => 'Координаты недоступны',
+      _ => 'Формат сообщения не поддерживается',
+    };
+    return Text(msg.text.isEmpty ? label : msg.text,
+        style: TextStyle(color: color));
   }
 
   String _formatBytes(int b) {

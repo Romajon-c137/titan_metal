@@ -71,10 +71,17 @@ class RealtimeConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _replay(self, since: int | None):
+        latest = (
+            Event.objects.filter(organization_id=self.organization_id)
+            .order_by("-seq")
+            .values_list("seq", flat=True)
+            .first()
+            or 0
+        )
         qs = Event.objects.none()
         if since is not None:
             qs = Event.objects.filter(
-                organization_id=self.organization_id, seq__gt=since
+                organization_id=self.organization_id, seq__gt=since, seq__lte=latest
             ).order_by("seq")
         if not self.is_admin:
             from django.db.models import Q
@@ -83,11 +90,4 @@ class RealtimeConsumer(AsyncJsonWebsocketConsumer):
         rows = list(qs[:501])
         truncated = len(rows) > 500
         rows = rows[:500]
-        latest = (
-            Event.objects.filter(organization_id=self.organization_id)
-            .order_by("-seq")
-            .values_list("seq", flat=True)
-            .first()
-            or 0
-        )
         return [serialize_event(event) for event in rows], latest, truncated

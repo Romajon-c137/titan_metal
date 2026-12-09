@@ -17,9 +17,34 @@ import '../../design_system/widgets/money_field.dart';
 final orderPhotoPickerProvider = Provider<ImagePicker>((ref) => ImagePicker());
 
 class CreateOrderArgs {
-  const CreateOrderArgs({required this.contact, required this.conversationId});
-  final Contact contact;
-  final int conversationId;
+  const CreateOrderArgs(
+      {required Contact this.contact, required int this.conversationId})
+      : clientPhone = null,
+        clientName = '',
+        draft = null;
+
+  const CreateOrderArgs.fromPhone(this.clientPhone, {this.clientName = ''})
+      : contact = null,
+        conversationId = null,
+        draft = null;
+
+  const CreateOrderArgs.fromAssistant({
+    required this.contact,
+    required this.conversationId,
+    required this.draft,
+  })  : clientPhone = null,
+        clientName = '';
+
+  final Contact? contact;
+  final int? conversationId;
+  final String? clientPhone;
+  final String clientName;
+  final ({
+    String title,
+    String description,
+    String address,
+    int? amount
+  })? draft;
 }
 
 class CreateOrderScreen extends ConsumerStatefulWidget {
@@ -32,9 +57,11 @@ class CreateOrderScreen extends ConsumerStatefulWidget {
 }
 
 class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
+  final _detailsController = ExpansionTileController();
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _description = TextEditingController();
+  final _length = TextEditingController();
   final _address = TextEditingController();
   final _total = TextEditingController();
   final _advance = TextEditingController();
@@ -59,17 +86,36 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     if (order != null) {
       _title.text = order.title;
       _description.text = order.description ?? '';
+      _length.text = order.lengthMeters?.replaceAll('.', ',') ?? '';
       _address.text = order.address ?? '';
       _districtId = order.district.id;
       _workGroup = order.workGroup;
       _total.text = (order.totalAmount ?? 0).toString();
       _advance.text = (order.advanceAmount ?? 0).toString();
       _employee.text = (order.employeeAmount ?? 0).toString();
+    } else {
+      _workGroup = MasterGroup.primary;
+      final draft = widget.args?.draft;
+      if (draft != null) {
+        _title.text = draft.title;
+        _description.text = draft.description;
+        _address.text = draft.address;
+        _total.text = draft.amount?.toString() ?? '';
+      }
     }
     final backend = ref.read(backendProvider);
     _districts = backend.districts();
     _contacts = backend.contacts();
     _prefillLocation();
+  }
+
+  String _phoneKey(String value) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 9) return '996$digits';
+    if (digits.length == 10 && digits.startsWith('0')) {
+      return '996${digits.substring(1)}';
+    }
+    return digits;
   }
 
   Future<Contact?> _createContact(String query) async {
@@ -79,18 +125,22 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
         builder: (_) => ContactCreateScreen(
             returnContact: true,
             initialPhone: isPhone ? query : '',
-            initialName: isPhone ? '' : query)));
+            initialName: isPhone
+                ? (_phoneKey(query) == _phoneKey(widget.args?.clientPhone ?? '')
+                    ? widget.args!.clientName
+                    : '')
+                : query)));
   }
 
   Future<void> _prefillLocation() async {
     final args = widget.args;
-    if (args == null || widget.order != null) return;
+    final conversationId = args?.conversationId;
+    if (conversationId == null || widget.order != null) return;
     try {
-      final location = await ref
-          .read(backendProvider)
-          .latestChatLocation(args.conversationId);
+      final location =
+          await ref.read(backendProvider).latestChatLocation(conversationId);
       if (!mounted ||
-          _selectedContact?.id != args.contact.id ||
+          _selectedContact?.id != args?.contact?.id ||
           location == null ||
           location.direction != 'in' ||
           !location.isLocation) return;
@@ -137,6 +187,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     for (final controller in [
       _title,
       _description,
+      _length,
       _address,
       _total,
       _advance,
@@ -187,13 +238,25 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String? _validateAddress(String? value) {
+    final address = (value ?? '').trim();
+    return address.isNotEmpty && address.length < 3
+        ? 'Введите адрес полностью'
+        : null;
+  }
+
   Future<void> _submit() async {
     if (_busy || _formKey.currentState == null) return;
     if (!_formKey.currentState!.validate() ||
         _districtId == null ||
         _workGroup == null ||
         _selectedContact == null) {
-      setState(() => _error = 'Заполните обязательные поля');
+      if (widget.order == null &&
+          (_districtId == null || _validateAddress(_address.text) != null)) {
+        _detailsController.expand();
+      }
+      setState(() => _error =
+          _districtId == null ? 'Выберите район' : 'Проверьте поля заказа');
       return;
     }
     setState(() {
@@ -202,6 +265,8 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
     });
     try {
       if (_createdOrderId == null) {
+        final length = _length.text.trim().replaceAll(',', '.');
+        final lengthMeters = length.isEmpty ? null : length;
         final Order created;
         final original = widget.order;
         if (original != null) {
@@ -211,6 +276,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
             'title': _title.text.trim(),
             'work_group': _workGroup!.wire,
             'description': _description.text.trim(),
+            'length_meters': lengthMeters,
             'district_id': _districtId,
             'address': _address.text.trim(),
             'contact_id': _selectedContact!.id,
@@ -226,11 +292,12 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                 title: _title.text,
                 workGroup: _workGroup!,
                 description: _description.text,
+                lengthMeters: lengthMeters,
                 districtId: _districtId!,
                 address: _address.text,
                 contactId: _selectedContact!.id,
                 conversationId: widget.args != null &&
-                        _selectedContact?.id == widget.args!.contact.id
+                        _selectedContact?.id == widget.args!.contact?.id
                     ? widget.args!.conversationId
                     : null,
                 totalAmount: parseMoney(_total.text) ?? 0,
@@ -307,6 +374,129 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                 ])),
       );
 
+  List<Widget> _details(List<District> districts) => [
+        _section('Назначение', Icons.group_outlined, [
+          DropdownButtonFormField<MasterGroup>(
+              key: const ValueKey('order-work-group-field'),
+              value: _workGroup,
+              isExpanded: true,
+              items: MasterGroup.values
+                  .map((group) =>
+                      DropdownMenuItem(value: group, child: Text(group.label)))
+                  .toList(),
+              onChanged: _busy ||
+                      _createdOrderId != null ||
+                      (widget.order != null &&
+                          widget.order!.status != OrderStatus.newOrder)
+                  ? null
+                  : (value) => setState(() => _workGroup = value),
+              validator: (value) =>
+                  value == null ? 'Выберите группу мастеров' : null,
+              decoration:
+                  InputDecoration(label: _requiredLabel('Группа мастеров'))),
+        ]),
+        _section('Где выполнить', Icons.location_on_outlined, [
+          DropdownButtonFormField<int>(
+              value: _districtId,
+              isExpanded: true,
+              items: districts
+                  .map((d) => DropdownMenuItem(
+                      value: d.id,
+                      child: Text(d.name, overflow: TextOverflow.ellipsis)))
+                  .toList(),
+              onChanged: _busy || _createdOrderId != null
+                  ? null
+                  : (value) => setState(() => _districtId = value),
+              validator: (value) => value == null ? 'Выберите район' : null,
+              decoration: InputDecoration(label: _requiredLabel('Район'))),
+          const SizedBox(height: 16),
+          if (_chatLocation != null) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.location_on_outlined),
+              title: const Text('Последняя геопозиция из чата'),
+              subtitle: Text(
+                  '${_chatLocation!.latitude!.toStringAsFixed(6)}, ${_chatLocation!.longitude!.toStringAsFixed(6)}',
+                  textDirection: TextDirection.ltr),
+              trailing: IconButton(
+                  tooltip: 'Открыть на карте',
+                  onPressed: _openLocation,
+                  icon: const Icon(Icons.open_in_new)),
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextFormField(
+              enabled: !_busy && _createdOrderId == null,
+              key: const ValueKey('order-address-field'),
+              controller: _address,
+              textCapitalization: TextCapitalization.sentences,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                  labelText: 'Адрес', hintText: 'Улица, дом, квартира'),
+              validator: _validateAddress),
+        ]),
+        _section('Фотографии', Icons.photo_library_outlined, [
+          if (_photos.isNotEmpty)
+            Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final photo in _photos)
+                SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: Stack(fit: StackFit.expand, children: [
+                      ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: kIsWeb
+                              ? Image.network(photo.path, fit: BoxFit.cover)
+                              : Image.file(File(photo.path),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      const Icon(Icons.image_outlined))),
+                      Positioned(
+                          top: 0,
+                          right: 0,
+                          child: IconButton.filled(
+                              tooltip: 'Убрать фото',
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() => _photos.remove(photo)),
+                              icon: const Icon(Icons.close, size: 18))),
+                    ])),
+            ]),
+          OutlinedButton.icon(
+              onPressed: _busy || _createdOrderId != null ? null : _pickPhotos,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: const Text('Добавить фото')),
+          if (_createdOrderId != null && !_busy)
+            TextButton(
+                onPressed: () => _goToOrders(
+                    message:
+                        'Заказ создан. Оставшиеся фото можно добавить в карточке.'),
+                child: const Text('Перейти к заказам без оставшихся фото')),
+        ]),
+        Card(
+            margin: const EdgeInsets.only(bottom: 16),
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant)),
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+                leading: Icon(Icons.payments_outlined,
+                    color: Theme.of(context).colorScheme.primary),
+                title: const Text('Стоимость и оплата'),
+                childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                children: [
+                  MoneyField(controller: _total, label: 'Итоговая сумма'),
+                  const SizedBox(height: 16),
+                  MoneyField(controller: _advance, label: 'Аванс'),
+                  const SizedBox(height: 16),
+                  MoneyField(controller: _employee, label: 'Сумма сотрудника'),
+                  const SizedBox(height: 12),
+                  const Text('Сотруднику доступна только его сумма.'),
+                ])),
+      ];
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -359,11 +549,30 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                   if (widget.order != null &&
                       !districts.any((d) => d.id == widget.order!.district.id))
                     districts.add(widget.order!.district);
+                  if (widget.order == null && _districtId == null) {
+                    for (final district in districts) {
+                      if (district.name.trim().toLowerCase() == 'ош') {
+                        _districtId = district.id;
+                        break;
+                      }
+                    }
+                  }
                   final contacts = [...cSnap.data!];
                   if (_selectedContact == null &&
                       widget.order?.contact != null) {
                     for (final contact in contacts) {
                       if (contact.id == widget.order!.contact!.id) {
+                        _selectedContact = contact;
+                        break;
+                      }
+                    }
+                  }
+                  final clientPhone = widget.args?.clientPhone;
+                  if (_selectedContact == null && clientPhone != null) {
+                    final key = _phoneKey(clientPhone);
+                    for (final contact in contacts) {
+                      if (contact.phones
+                          .any((phone) => _phoneKey(phone.e164) == key)) {
                         _selectedContact = contact;
                         break;
                       }
@@ -442,7 +651,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                                                             });
                                                                             field.didChange(selected);
                                                                             if (selected.id ==
-                                                                                widget.args?.contact.id)
+                                                                                widget.args?.contact?.id)
                                                                               _prefillLocation();
                                                                           }
                                                                         },
@@ -452,10 +661,10 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                                                         Expanded(
                                                                             child: _selectedContact != null
                                                                                 ? ContactIdentity(contact: _selectedContact!)
-                                                                                : const Row(children: [
-                                                                                    Icon(Icons.person_add_outlined),
-                                                                                    SizedBox(width: 12),
-                                                                                    Expanded(child: Text('Выбрать клиента'))
+                                                                                : Row(children: [
+                                                                                    const Icon(Icons.person_add_outlined),
+                                                                                    const SizedBox(width: 12),
+                                                                                    Expanded(child: Text(clientPhone ?? 'Выбрать клиента'))
                                                                                   ])),
                                                                         const SizedBox(
                                                                             width:
@@ -474,7 +683,7 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                                                 ? null
                                                                 : () async {
                                                                     final contact =
-                                                                        await _createContact(
+                                                                        await _createContact(clientPhone ??
                                                                             '');
                                                                     if (!mounted ||
                                                                         contact ==
@@ -512,9 +721,10 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                                                             .colorScheme
                                                                             .error))),
                                                         ])),
-                                            if (widget.args != null &&
+                                            if (widget.args?.conversationId !=
+                                                    null &&
                                                 _selectedContact?.id ==
-                                                    widget.args!.contact.id)
+                                                    widget.args!.contact?.id)
                                               const Padding(
                                                   padding:
                                                       EdgeInsets.only(top: 12),
@@ -532,32 +742,6 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                           required: true),
                                       _section('Что нужно сделать',
                                           Icons.assignment_outlined, [
-                                        DropdownButtonFormField<MasterGroup>(
-                                            key: const ValueKey(
-                                                'order-work-group-field'),
-                                            value: _workGroup,
-                                            isExpanded: true,
-                                            items: MasterGroup.values
-                                                .map((group) => DropdownMenuItem(
-                                                    value: group,
-                                                    child: Text(group.label)))
-                                                .toList(),
-                                            onChanged: _busy ||
-                                                    _createdOrderId != null ||
-                                                    (widget.order != null &&
-                                                        widget.order!.status !=
-                                                            OrderStatus
-                                                                .newOrder)
-                                                ? null
-                                                : (value) => setState(
-                                                    () => _workGroup = value),
-                                            validator: (value) => value == null
-                                                ? 'Выберите группу мастеров'
-                                                : null,
-                                            decoration: InputDecoration(
-                                                label: _requiredLabel(
-                                                    'Группа мастеров'))),
-                                        const SizedBox(height: 16),
                                         TextFormField(
                                             enabled: !_busy &&
                                                 _createdOrderId == null,
@@ -584,173 +768,40 @@ class _CreateOrderScreenState extends ConsumerState<CreateOrderScreen> {
                                                 labelText: 'Описание',
                                                 hintText:
                                                     'Детали и пожелания клиента')),
-                                      ]),
-                                      _section('Где выполнить',
-                                          Icons.location_on_outlined, [
-                                        DropdownButtonFormField<int>(
-                                            value: _districtId,
-                                            isExpanded: true,
-                                            items: districts
-                                                .map((d) => DropdownMenuItem(
-                                                    value: d.id,
-                                                    child: Text(d.name,
-                                                        overflow: TextOverflow
-                                                            .ellipsis)))
-                                                .toList(),
-                                            onChanged: _busy ||
-                                                    _createdOrderId != null
-                                                ? null
-                                                : (value) => setState(
-                                                    () => _districtId = value),
-                                            validator: (value) => value == null
-                                                ? 'Выберите район'
-                                                : null,
-                                            decoration: InputDecoration(
-                                                label:
-                                                    _requiredLabel('Район'))),
                                         const SizedBox(height: 16),
-                                        if (_chatLocation != null) ...[
-                                          ListTile(
-                                            contentPadding: EdgeInsets.zero,
-                                            leading: const Icon(
-                                                Icons.location_on_outlined),
-                                            title: const Text(
-                                                'Последняя геопозиция из чата'),
-                                            subtitle: Text(
-                                                '${_chatLocation!.latitude!.toStringAsFixed(6)}, ${_chatLocation!.longitude!.toStringAsFixed(6)}',
-                                                textDirection:
-                                                    TextDirection.ltr),
-                                            trailing: IconButton(
-                                                tooltip: 'Открыть на карте',
-                                                onPressed: _openLocation,
-                                                icon: const Icon(
-                                                    Icons.open_in_new)),
-                                          ),
-                                          const SizedBox(height: 12),
-                                        ],
                                         TextFormField(
-                                            enabled: !_busy &&
-                                                _createdOrderId == null,
-                                            key: const ValueKey(
-                                                'order-address-field'),
-                                            controller: _address,
-                                            textCapitalization:
-                                                TextCapitalization.sentences,
-                                            maxLines: 2,
-                                            decoration: const InputDecoration(
-                                                labelText: 'Адрес',
-                                                hintText:
-                                                    'Улица, дом, квартира'),
-                                            validator: (v) {
-                                              final value = (v ?? '').trim();
-                                              return value.isNotEmpty &&
-                                                      value.length < 3
-                                                  ? 'Введите адрес полностью'
-                                                  : null;
-                                            }),
+                                          enabled:
+                                              !_busy && _createdOrderId == null,
+                                          controller: _length,
+                                          keyboardType: const TextInputType
+                                              .numberWithOptions(decimal: true),
+                                          decoration: const InputDecoration(
+                                              labelText: 'Метраж, м',
+                                              hintText: 'Например, 12,5'),
+                                          validator: (value) {
+                                            final length = value?.trim() ?? '';
+                                            if (length.isEmpty) return null;
+                                            if (!RegExp(r'^\d{1,8}([,.]\d{1,2})?$')
+                                                    .hasMatch(length) ||
+                                                double.parse(length.replaceAll(
+                                                        ',', '.')) ==
+                                                    0) {
+                                              return 'Введите число больше нуля, до двух знаков после запятой';
+                                            }
+                                            return null;
+                                          },
+                                        ),
                                       ]),
-                                      _section('Фотографии',
-                                          Icons.photo_library_outlined, [
-                                        if (_photos.isNotEmpty)
-                                          Wrap(
-                                              spacing: 10,
-                                              runSpacing: 10,
-                                              children: [
-                                                for (final photo in _photos)
-                                                  SizedBox(
-                                                      width: 96,
-                                                      height: 96,
-                                                      child: Stack(
-                                                          fit: StackFit.expand,
-                                                          children: [
-                                                            ClipRRect(
-                                                                borderRadius:
-                                                                    BorderRadius
-                                                                        .circular(
-                                                                            12),
-                                                                child: Image.file(
-                                                                    File(photo
-                                                                        .path),
-                                                                    fit: BoxFit
-                                                                        .cover,
-                                                                    errorBuilder: (_,
-                                                                            __,
-                                                                            ___) =>
-                                                                        const Icon(
-                                                                            Icons.image_outlined))),
-                                                            Positioned(
-                                                                top: 0,
-                                                                right: 0,
-                                                                child: IconButton.filled(
-                                                                    tooltip:
-                                                                        'Убрать фото',
-                                                                    onPressed: _busy
-                                                                        ? null
-                                                                        : () => setState(() =>
-                                                                            _photos.remove(
-                                                                                photo)),
-                                                                    icon: const Icon(
-                                                                        Icons
-                                                                            .close,
-                                                                        size:
-                                                                            18))),
-                                                          ])),
-                                              ]),
-                                        OutlinedButton.icon(
-                                            onPressed:
-                                                _busy || _createdOrderId != null
-                                                    ? null
-                                                    : _pickPhotos,
-                                            icon: const Icon(Icons
-                                                .add_photo_alternate_outlined),
-                                            label: const Text('Добавить фото')),
-                                        if (_createdOrderId != null && !_busy)
-                                          TextButton(
-                                              onPressed: () => _goToOrders(
-                                                  message:
-                                                      'Заказ создан. Оставшиеся фото можно добавить в карточке.'),
-                                              child: const Text(
-                                                  'Перейти к заказам без оставшихся фото')),
-                                      ]),
-                                      Card(
-                                          margin:
-                                              const EdgeInsets.only(bottom: 16),
-                                          elevation: 0,
-                                          shape: RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                              side: BorderSide(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .outlineVariant)),
-                                          clipBehavior: Clip.antiAlias,
-                                          child: ExpansionTile(
-                                              leading: Icon(
-                                                  Icons.payments_outlined,
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .primary),
-                                              title: const Text(
-                                                  'Стоимость и оплата'),
-                                              childrenPadding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      18, 0, 18, 18),
-                                              children: [
-                                                MoneyField(
-                                                    controller: _total,
-                                                    label: 'Итоговая сумма'),
-                                                const SizedBox(height: 16),
-                                                MoneyField(
-                                                    controller: _advance,
-                                                    label: 'Аванс'),
-                                                const SizedBox(height: 16),
-                                                MoneyField(
-                                                    controller: _employee,
-                                                    label: 'Сумма сотрудника'),
-                                                const SizedBox(height: 12),
-                                                const Text(
-                                                    'Сотруднику доступна только его сумма.'),
-                                              ])),
+                                      if (widget.order == null)
+                                        ExpansionTile(
+                                          controller: _detailsController,
+                                          maintainState: true,
+                                          title: const Text(
+                                              'Дополнительные данные'),
+                                          children: _details(districts),
+                                        )
+                                      else
+                                        ..._details(districts),
                                       if (_error != null)
                                         Padding(
                                             padding: const EdgeInsets.only(

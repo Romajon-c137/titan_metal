@@ -61,7 +61,7 @@ class AssignSheet extends ConsumerWidget {
                       ? StatusBadge(
                           label: e.activeOrderIds.length == 1
                               ? '1 заказ в работе'
-                              : '${e.activeOrderIds.length} заказа в работе',
+                              : 'Заказов в работе: ${e.activeOrderIds.length}',
                           tone: BadgeTone.warning,
                           dense: true,
                         )
@@ -69,8 +69,7 @@ class AssignSheet extends ConsumerWidget {
                           label: 'Свободен',
                           tone: BadgeTone.success,
                           dense: true),
-                  onTap:
-                      e.isBusy ? null : () => Navigator.of(context).pop(e.id),
+                  onTap: () => Navigator.of(context).pop(e.id),
                 );
               },
             );

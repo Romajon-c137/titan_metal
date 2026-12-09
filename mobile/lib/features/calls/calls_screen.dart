@@ -11,7 +11,7 @@ import '../../core/time/bishkek_time.dart';
 import '../../design_system/tokens.dart';
 import '../../design_system/widgets/client_avatar.dart';
 import '../../design_system/widgets/staff_avatar.dart';
-import '../chats/audio_message_player.dart';
+import 'call_recording_player.dart';
 import '../chats/chat_section_switcher.dart';
 
 class CallsScreen extends ConsumerStatefulWidget {
@@ -31,6 +31,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   Future<List<CallRecord>>? _future;
   CallRecord? _playingCall;
   String? _recordingUrl;
+  int _recordingRequest = 0;
 
   @override
   void initState() {
@@ -64,15 +65,18 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   }
 
   Future<void> _play(CallRecord call) async {
+    final request = ++_recordingRequest;
+    setState(() {
+      _playingCall = call;
+      _recordingUrl = null;
+    });
     try {
       final url = await ref.read(backendProvider).callRecordingUrl(call.id);
-      if (!mounted) return;
-      setState(() {
-        _playingCall = call;
-        _recordingUrl = url;
-      });
+      if (!mounted || request != _recordingRequest) return;
+      setState(() => _recordingUrl = url);
     } catch (_) {
-      if (mounted) {
+      if (mounted && request == _recordingRequest) {
+        setState(() => _playingCall = null);
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Не удалось открыть запись звонка')));
       }
@@ -207,7 +211,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           ),
         ),
       ),
-      bottomSheet: _recordingUrl == null
+      bottomSheet: _playingCall == null
           ? null
           : Material(
               elevation: 18,
@@ -229,13 +233,11 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                               fontWeight: FontWeight.w800)))),
-                              AudioMessagePlayer(
-                                  key: ValueKey(_recordingUrl),
-                                  url: _recordingUrl!,
-                                  color: Theme.of(context).colorScheme.primary)
+                              CallRecordingPlayer(url: _recordingUrl)
                             ])),
                         IconButton(
                             onPressed: () => setState(() {
+                                  _recordingRequest++;
                                   _playingCall = null;
                                   _recordingUrl = null;
                                 }),
@@ -346,7 +348,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                       onRefresh: () async => _load(force: true),
                       child: ListView.builder(
                           padding: EdgeInsets.fromLTRB(
-                              12, 4, 12, _recordingUrl == null ? 90 : 170),
+                              12, 4, 12, _playingCall == null ? 90 : 180),
                           itemCount: groups.length,
                           itemBuilder: (context, index) {
                             final day = groups.keys.elementAt(index);

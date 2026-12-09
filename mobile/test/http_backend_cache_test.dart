@@ -62,6 +62,32 @@ void main() {
     expect(requests['/api/v1/conversations/20/messages'], 1);
   });
 
+  test('fetching older history keeps the current page cached', () async {
+    final anchors = <int?>[];
+    dio.interceptors.clear();
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      final before = options.queryParameters['before_id'] as int?;
+      anchors.add(before);
+      handler.resolve(Response<dynamic>(
+        requestOptions: options,
+        statusCode: 200,
+        data: {
+          'results': [
+            {'id': before == null ? 21 : 20, 'text': 'message'},
+          ],
+          'next_before_id': before == null ? 21 : null,
+        },
+      ));
+    }));
+    final latest = await backend.messagePage(10);
+    final older = await backend.messagePage(10, beforeId: latest.nextBeforeId);
+    expect(latest.messages.single.id, 21);
+    expect(older.messages.single.id, 20);
+    expect(older.nextBeforeId, isNull);
+    expect((await backend.messagesFor(10)).single.id, 21);
+    expect(anchors, [null, 21]);
+  });
+
   test('an invalidated in-flight response cannot overwrite fresh cache',
       () async {
     final firstResponse = Completer<void>();

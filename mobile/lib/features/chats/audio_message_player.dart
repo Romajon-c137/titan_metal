@@ -8,10 +8,12 @@ class AudioMessagePlayer extends StatefulWidget {
       required this.url,
       required this.color,
       this.durationMs,
+      this.isCallRecording = false,
       this.player});
   final String url;
   final Color color;
   final int? durationMs;
+  final bool isCallRecording;
   final AudioPlayer? player;
   @override
   State<AudioMessagePlayer> createState() => _AudioMessagePlayerState();
@@ -23,6 +25,7 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
   late final AudioPlayer _player;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Duration _position = Duration.zero, _duration = Duration.zero;
+  double? _scrubPosition;
   bool _playing = false, _busy = false;
   @override
   void initState() {
@@ -63,7 +66,11 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) unawaited(_stop());
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_stop());
+    }
   }
 
   Future<void> _toggle() async {
@@ -116,12 +123,32 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
 
   @override
   Widget build(BuildContext context) => SizedBox(
-      width: MediaQuery.sizeOf(context).width >= 850 ? 340 : 220,
+      width: widget.isCallRecording
+          ? double.infinity
+          : MediaQuery.sizeOf(context).width >= 850
+              ? 340
+              : 220,
+      height: widget.isCallRecording ? 54 : null,
       child: Row(children: [
         IconButton(
-            tooltip: _playing ? 'Пауза' : 'Слушать голосовое',
+            tooltip: _busy && !_playing
+                ? 'Загрузка аудио'
+                : _playing
+                    ? 'Пауза'
+                    : widget.isCallRecording
+                        ? 'Воспроизвести запись'
+                        : 'Слушать голосовое',
             color: widget.color,
-            icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+            iconSize: widget.isCallRecording ? 28 : 24,
+            icon: _busy && !_playing
+                ? SizedBox.square(
+                    dimension: 22,
+                    child: CircularProgressIndicator(
+                      color: widget.color,
+                      strokeWidth: 2.5,
+                    ),
+                  )
+                : Icon(_playing ? Icons.pause : Icons.play_arrow),
             onPressed: _busy ? null : _toggle),
         Expanded(
             child: SliderTheme(
@@ -129,27 +156,32 @@ class _AudioMessagePlayerState extends State<AudioMessagePlayer>
                   activeTrackColor: const Color(0xff1d75dd),
                   inactiveTrackColor: const Color(0xffc9def7),
                   thumbColor: const Color(0xff1d75dd),
-                  trackHeight: 2,
+                  trackHeight: widget.isCallRecording ? 4 : 2,
                   thumbShape:
                       const RoundSliderThumbShape(enabledThumbRadius: 6),
                 ),
                 child: Slider(
-                  value: _position.inMilliseconds
-                      .toDouble()
+                  value: (_scrubPosition ?? _position.inMilliseconds.toDouble())
                       .clamp(0, _duration.inMilliseconds.toDouble()),
                   max: _duration.inMilliseconds > 0
                       ? _duration.inMilliseconds.toDouble()
                       : 1,
-                  onChanged: _duration == Duration.zero
+                  onChanged: _duration == Duration.zero || _busy
                       ? null
-                      : (value) async {
-                          setState(() => _position =
-                              Duration(milliseconds: value.round()));
-                          await _player.seek(_position);
-                        },
+                      : (value) => setState(() => _scrubPosition = value),
+                  onChangeEnd: (value) async {
+                    try {
+                      await _player.seek(Duration(milliseconds: value.round()));
+                    } finally {
+                      if (mounted) setState(() => _scrubPosition = null);
+                    }
+                  },
                 ))),
         Text(
             '${(_playing ? _position : _duration).inMinutes.toString().padLeft(2, '0')}:${((_playing ? _position : _duration).inSeconds % 60).toString().padLeft(2, '0')}',
-            style: TextStyle(color: widget.color, fontSize: 11)),
+            style: TextStyle(
+              color: widget.color,
+              fontSize: widget.isCallRecording ? 13 : 11,
+            )),
       ]));
 }

@@ -100,6 +100,7 @@ abstract class Backend {
     int totalAmount = 0,
     int advanceAmount = 0,
     int employeeAmount = 0,
+    String? lengthMeters,
   });
   Future<Order> editOrder(
       {required int id,
@@ -111,7 +112,7 @@ abstract class Backend {
       required int assigneeId,
       bool asExtra = false,
       int? requestId});
-  Future<Order> unassignOrder({required int id, required String reason});
+  Future<Order> unassignOrder({required int id, String reason = ''});
   Future<Order> submitOrder({required int id, String comment = ''});
   Future<Order> approveOrder(
       {required int id, required int finalAmount, String comment = ''});

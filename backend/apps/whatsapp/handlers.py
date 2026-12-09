@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -69,11 +70,12 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
 
     stamp = data.get("dateTime")
     try:
-        timestamp = int(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp())
+        timestamp = datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
     except (TypeError, ValueError):
-        timestamp = int(timezone.now().timestamp())
+        timestamp = timezone.now().timestamp()
     raw_chat_id = str(data.get("chatId") or "")
-    chat_id = raw_chat_id if data.get("chatType") == "whatsgroup" else f"{raw_chat_id}@c.us"
+    is_group = data.get("chatType") == "whatsgroup"
+    chat_id = raw_chat_id if is_group else f"{raw_chat_id}@c.us"
     if data.get("isDeleted") or data.get("isEdited"):
         deleted = bool(data.get("isDeleted"))
         _message_mutation(
@@ -100,7 +102,24 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
     }.get(kind, "unsupported")}
     if kind == "text":
         message_data["textMessageData"] = {"textMessage": data.get("text", "")}
-    elif data.get("contentUri"):
+    elif kind == "geo":
+        text = str(data.get("text") or "")
+        message_data["textMessageData"] = {"textMessage": text}
+        coordinates = wazzup_coordinates(text)
+        if coordinates is not None:
+            latitude, longitude = coordinates
+            message_data["locationMessageData"] = {
+                "latitude": latitude,
+                "longitude": longitude,
+            }
+    elif kind == "missing_call":
+        message_data["textMessageData"] = {"textMessage": "Пропущенный звонок"}
+        message_data["call_status"] = "missed"
+    elif kind == "vcard":
+        message_data["contactMessageData"] = {
+            "displayName": data.get("text") or "Контакт",
+        }
+    if data.get("contentUri"):
         message_data["fileMessageData"] = {
             "downloadUrl": data["contentUri"],
             "fileName": data.get("fileName", ""),
@@ -123,7 +142,7 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
         },
         "messageData": message_data,
     }
-    _incoming_message(instance, normalized)
+    _incoming_message(instance, normalized, kind="group" if is_group else "private")
     if data.get("status") not in {None, "inbound"}:
         _status(instance, {
             "idMessage": data["messageId"],
@@ -131,6 +150,19 @@ def _dispatch_wazzup(instance: WhatsAppInstance, body: dict[str, Any]) -> str:
             "error": data,
         })
     return InboundWebhook.PROCESSED
+
+
+def wazzup_coordinates(text: str) -> tuple[float, float] | None:
+    match = re.search(
+        r"https://(?:www\.)?google\.com/maps\?q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)",
+        text,
+    )
+    if match is None:
+        return None
+    latitude, longitude = map(float, match.groups())
+    if -90 <= latitude <= 90 and -180 <= longitude <= 180:
+        return latitude, longitude
+    return None
 
 
 def _message_mutation(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
@@ -143,7 +175,7 @@ def _message_mutation(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
     original = change.get("stanzaId")
     if not chat_id or not original:
         return
-    stamp = datetime.fromtimestamp(int(body["timestamp"]), tz=UTC)
+    stamp = datetime.fromtimestamp(float(body["timestamp"]), tz=UTC)
     with transaction.atomic():
         msg = (
             Message.objects.select_for_update()
@@ -174,20 +206,23 @@ def _message_mutation(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
         )
 
 
-def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
+def _incoming_message(
+    instance: WhatsAppInstance, body: dict[str, Any], *, kind: str | None = None
+) -> None:
     from apps.conversations.models import Conversation, Message
 
     sender = body.get("senderData", {})
     chat_id = sender.get("chatId") or ""
     if not chat_id:
         return
-    kind = "group" if chat_id.endswith("@g.us") else "private"
+    if kind is None:
+        kind = "group" if chat_id.endswith("@g.us") else "private"
     outgoing = body.get("typeWebhook") == "outgoingMessageReceived"
     peer_name = "" if outgoing else (sender.get("senderName") or "")
     avatar_url = str(sender.get("avatarUrl") or "")
     provider_id = body.get("idMessage")
     ts_raw = body.get("timestamp")
-    ts = datetime.fromtimestamp(int(ts_raw), tz=UTC) if ts_raw else None
+    ts = datetime.fromtimestamp(float(ts_raw), tz=UTC) if ts_raw else None
 
     msg_data = body.get("messageData", {})
     if kind == "private" and peer_name and sender.get("sender") == chat_id:
@@ -247,7 +282,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
                     contact_phone.wa_chat_id = chat_id
                     contact_phone.save(update_fields=["wa_chat_id"])
 
-        conv, _ = Conversation.objects.get_or_create(
+        conv, _ = Conversation.objects.select_for_update().get_or_create(
             instance=instance,
             wa_chat_id=chat_id,
             defaults={
@@ -265,6 +300,12 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
                 contact.avatar_url = avatar_url
                 contact.save(update_fields=["avatar_url", "updated_at"])
 
+        quoted_provider_id = msg_data.get("quoted_provider_id")
+        quoted = (
+            conv.messages.filter(provider_message_id=quoted_provider_id).first()
+            if quoted_provider_id
+            else None
+        )
         msg, created = Message.objects.get_or_create(
             conversation=conv,
             provider_message_id=provider_id,
@@ -273,6 +314,7 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
                 "direction": Message.OUT if outgoing else Message.IN,
                 "type": _map_type(msg_type),
                 "text": text,
+                "quoted": quoted,
                 "payload": msg_data,
                 "status": "sent" if outgoing else "received",
                 "provider_timestamp": ts,
@@ -283,8 +325,9 @@ def _incoming_message(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
 
         conv.is_archived = False
         preview = (text or f"[{msg.type}]")[:200]
-        if not conv.last_message_at or (ts and ts >= conv.last_message_at):
-            conv.last_message_at = ts
+        message_time = ts or msg.created_at
+        if not conv.last_message_at or message_time >= conv.last_message_at:
+            conv.last_message_at = message_time
             conv.last_message_preview = preview
         if not outgoing:
             conv.unread_count = (conv.unread_count or 0) + 1
@@ -397,10 +440,11 @@ def _status(instance: WhatsAppInstance, body: dict[str, Any]) -> None:
     if not (provider_id and status):
         return
     with transaction.atomic():
-        msg = Message.objects.filter(
+        msg = Message.objects.select_for_update(of=("self",)).filter(
             organization_id=instance.organization_id,
             conversation__instance=instance,
             provider_message_id=provider_id,
+            direction=Message.OUT,
         ).first()
         if msg is None:
             return

@@ -10,6 +10,7 @@ from apps.contacts.services import create_contact
 from apps.districts.models import District
 from apps.orders.enums import OrderStatus
 from apps.orders.models import Order
+from apps.orders.services import assign_order, create_order
 
 from .models import Call
 from .click_to_call import enqueue_callback
@@ -108,6 +109,40 @@ class CallImportTests(TestCase):
             HTTP_X_FORWARDED_PROTO="https",
         )
         self.assertEqual(response.json(), {"routes": []})
+
+    @override_settings(PBX_IMPORT_TOKEN="route-secret")
+    def test_multiple_active_orders_for_client_and_employee(self):
+        contact = create_contact(
+            actor=self.admin, display_name="Клиент", phone="+996550939366"
+        )
+        district = District.objects.create(organization=self.org, name="Центр")
+        for employee in (self.employee, self.employee, self.other):
+            order = create_order(
+                actor=self.admin,
+                title="Монтаж",
+                district_id=district.id,
+                contact_id=contact.id,
+                address="Адрес",
+            )
+            order = assign_order(actor=self.admin, order_id=order.id, assignee_id=employee.id)
+
+        active = Order.objects.filter(contact=contact, status=OrderStatus.IN_PROGRESS)
+        self.assertEqual(active.count(), 3)
+        self.assertEqual(active.filter(assignee=self.employee).count(), 2)
+
+        client = APIClient()
+        url = f"/internal/pbx/routes?organization_slug={self.org.slug}"
+        headers = {"HTTP_X_PBX_IMPORT_TOKEN": "route-secret", "HTTP_X_FORWARDED_PROTO": "https"}
+        self.assertEqual(
+            client.get(url, **headers).json(),
+            {"routes": [{"phone": "996550939366", "extension": "203"}]},
+        )
+        order.status = OrderStatus.REVIEW
+        order.save(update_fields=["status"])
+        self.assertEqual(
+            client.get(url, **headers).json(),
+            {"routes": [{"phone": "996550939366", "extension": "202"}]},
+        )
 
     def test_callback_is_published_atomically_on_outgoing_filesystem(self):
         with TemporaryDirectory() as directory:

@@ -271,14 +271,30 @@ def _finalize(msg, pid: str) -> None:
         msg.status = "unknown"
         msg.save(update_fields=["status", "updated_at"])
         return
-    from apps.conversations.models import Message
+    from apps.conversations.models import Conversation, Message
 
     with transaction.atomic():
+        Conversation.objects.select_for_update().get(pk=msg.conversation_id)
         current = Message.objects.select_for_update().get(pk=msg.pk)
+        echo = (
+            Message.objects.select_for_update()
+            .filter(conversation_id=current.conversation_id, provider_message_id=pid)
+            .exclude(pk=current.pk)
+            .first()
+        )
+        if echo is not None:
+            from .handlers import _bump_status
+
+            current.provider_timestamp = echo.provider_timestamp or current.provider_timestamp
+            _bump_status(current, echo.status)
+            Message.objects.filter(quoted=echo).update(quoted=current)
+            echo.delete()
         current.provider_message_id = pid
         if current.status not in {"sent", "delivered", "read", "failed"}:
             current.status = "sending"
-        current.save(update_fields=["provider_message_id", "status", "updated_at"])
+        current.save(
+            update_fields=["provider_message_id", "provider_timestamp", "status", "updated_at"]
+        )
         # A receipt can arrive before the send HTTP response gives us its ID.
         from .handlers import _outgoing_api_message, _status, dispatch
 

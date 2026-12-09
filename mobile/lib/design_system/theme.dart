@@ -19,7 +19,7 @@ ThemeData buildLightTheme() {
   return _base(colorScheme,
       ink: AppColors.ink,
       secondary: AppColors.inkSecondary,
-      background: AppColors.surface2);
+      background: AppColors.surface);
 }
 
 ThemeData buildDarkTheme() {

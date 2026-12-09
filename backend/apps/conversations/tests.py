@@ -29,6 +29,69 @@ from .services import (
 
 
 class ChatFeaturesTests(TestCase):
+    def test_fresh_incoming_chat_moves_to_top_ahead_of_empty_chat(self):
+        from datetime import UTC, datetime
+
+        from apps.whatsapp.handlers import _incoming_message
+        from .selectors import conversation_list
+
+        active = Conversation.objects.create(
+            organization=self.org, instance=self.instance, wa_chat_id="996700000021@c.us",
+            last_message_at=datetime.fromtimestamp(200, UTC),
+        )
+        empty = Conversation.objects.create(
+            organization=self.org, instance=self.instance, wa_chat_id="996700000022@c.us",
+        )
+
+        def receive(chat_id, timestamp):
+            _incoming_message(self.instance, {
+                "typeWebhook": "incomingMessageReceived",
+                "idMessage": f"message-{timestamp}",
+                "timestamp": timestamp,
+                "senderData": {"chatId": chat_id},
+                "messageData": {"typeMessage": "textMessage", "textMessageData": {
+                    "textMessage": f"Message {timestamp}",
+                }},
+            })
+
+        self.assertEqual(conversation_list(self.actor).first().pk, active.pk)
+        receive(empty.wa_chat_id, 300)
+        self.assertEqual(conversation_list(self.actor).first().pk, empty.pk)
+        receive(active.wa_chat_id, 100)
+        self.assertEqual(conversation_list(self.actor).first().pk, empty.pk)
+
+    def test_message_history_paginates_equal_timestamps_without_gaps(self):
+        from django.utils import timezone
+        from rest_framework.test import APIClient
+
+        stamp = timezone.now()
+        Message.objects.filter(pk=self.msg.pk).update(provider_timestamp=stamp)
+        older = Message.objects.bulk_create([
+            Message(
+                organization=self.org,
+                conversation=self.conv,
+                provider_timestamp=stamp,
+                direction=Message.IN,
+                text=str(i),
+            )
+            for i in range(204)
+        ])
+        hidden = older[-2]
+        Message.objects.filter(pk=hidden.pk).update(payload={"hidden_user_ids": [self.actor.id]})
+        client = APIClient()
+        client.force_authenticate(self.actor)
+        url = f"/api/v1/conversations/{self.conv.id}/messages"
+        page = client.get(url, secure=True).json()
+        self.assertEqual(len(page["results"]), 200)
+        self.assertEqual(page["results"][0]["id"], older[-1].pk)
+        next_page = client.get(url, {"before_id": page["next_before_id"]}, secure=True).json()
+        self.assertIsNone(next_page["next_before_id"])
+        combined = [row["id"] for row in page["results"] + next_page["results"]]
+        self.assertEqual(
+            combined,
+            sorted({self.msg.pk, *(row.pk for row in older)} - {hidden.pk}, reverse=True),
+        )
+
     def test_latest_location_reads_full_history_and_skips_deleted_or_hidden(self):
         from .selectors import latest_location
 

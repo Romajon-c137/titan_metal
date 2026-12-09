@@ -84,6 +84,10 @@ def logout(*, refresh_token: str) -> None:
 
     token = RefreshToken(refresh_token)
     token.blacklist()
+    if token.get("device_id"):
+        Device.objects.filter(user_id=token["user_id"], device_id=token["device_id"]).update(
+            push_token=""
+        )
 
 
 # ------------------------- OTP -------------------------------------

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from rest_framework import serializers
@@ -85,6 +86,7 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
         return {
             **base,
             "description": None,
+            "length_meters": None,
             "address": None,
             "contact": None,
             "conversation_id": None,
@@ -120,6 +122,7 @@ def serialize_order(user: User, order: Order) -> dict[str, Any]:
     return {
         **base,
         "description": order.description,
+        "length_meters": str(order.length_meters) if order.length_meters is not None else None,
         "address": order.address,
         "contact": _contact_brief(order.contact, user),
         "conversation_id": (
@@ -156,6 +159,8 @@ class OrderCreateSerializer(serializers.Serializer):
     description = serializers.CharField(
         max_length=2000, allow_blank=True, required=False, default=""
     )
+    length_meters = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"),
+                                             required=False, allow_null=True)
     district_id = serializers.IntegerField()
     address = serializers.CharField(
         min_length=3, max_length=300, allow_blank=True, required=False, default=""
@@ -172,6 +177,8 @@ class OrderEditSerializer(serializers.Serializer):
     title = serializers.CharField(min_length=3, max_length=120, required=False)
     work_group = serializers.ChoiceField(choices=MasterGroup.choices, required=False)
     description = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+    length_meters = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"),
+                                             required=False, allow_null=True)
     district_id = serializers.IntegerField(required=False)
     address = serializers.CharField(min_length=3, max_length=300, allow_blank=True, required=False)
     contact_id = serializers.IntegerField(required=False)
@@ -201,6 +208,10 @@ class ApproveBodySerializer(CommentBodySerializer):
 
 class ReasonBodySerializer(serializers.Serializer):
     reason = serializers.CharField(min_length=3, max_length=500)
+
+
+class UnassignBodySerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500, required=False, allow_blank=True)
 
 
 class ReturnBodySerializer(serializers.Serializer):

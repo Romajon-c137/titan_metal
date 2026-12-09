@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../session/token_storage.dart';
 import 'backend.dart';
 import 'realtime_client.dart';
+import '../notifications/android_notifications.dart';
 import 'session_interceptor.dart';
 
 /// HTTP-реализация Backend. Работает по контракту openapi.yaml.
@@ -40,6 +41,7 @@ class HttpBackend implements Backend {
 
   Me? _me;
   int _sessionEpoch = 0;
+  bool _registeringNotifications = false;
 
   @override
   Stream<void> get changes => _bus.stream;
@@ -115,6 +117,12 @@ class HttpBackend implements Backend {
   }
 
   void _onRealtimeEvent(RealtimeEvent event) {
+    if (event.type == 'message.created' ||
+        event.type == 'resync_required' ||
+        event.type.startsWith('order.') ||
+        event.type.startsWith('order_request.')) {
+      unawaited(AndroidNotifications.refresh());
+    }
     if (event.type == 'resync_required') {
       _clearCache();
     } else if (event.type == 'message.created' ||
@@ -136,11 +144,50 @@ class HttpBackend implements Backend {
     } else if (event.type.startsWith('order.')) {
       _invalidate('orders');
       _invalidate('order-counts');
+      _invalidate('conversations');
+      _invalidate('messages');
+      _invalidate('chat-location');
       final orderId = (event.data['order_id'] as num?)?.toInt();
       if (orderId != null) _invalidate('order:$orderId');
     }
-    _realtimeEmitTimer?.cancel();
-    _realtimeEmitTimer = Timer(const Duration(milliseconds: 120), _emit);
+    _realtimeEmitTimer ??= Timer(const Duration(milliseconds: 120), () {
+      _realtimeEmitTimer = null;
+      _emit();
+    });
+  }
+
+  Future<void> enableAndroidNotifications() async {
+    final me = _me;
+    if (!AndroidNotifications.supported ||
+        me == null ||
+        _registeringNotifications) return;
+    final epoch = _sessionEpoch;
+    _registeringNotifications = true;
+    try {
+      final endpoint = Uri.parse(_dio.options.baseUrl)
+          .resolve('/api/v1/notifications/android/feed')
+          .toString();
+      final user = '${me.organization.id}:${me.id}';
+      if (await AndroidNotifications.registered(user, endpoint)) {
+        if (epoch == _sessionEpoch) await AndroidNotifications.refresh();
+        return;
+      }
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/notifications/android/register',
+      );
+      final data = response.data;
+      if (data == null || epoch != _sessionEpoch || _me?.id != me.id) return;
+      await AndroidNotifications.configure(
+        user: user,
+        endpoint: endpoint,
+        token: data['token'] as String,
+        cursor: (data['cursor'] as num).toInt(),
+      );
+    } catch (_) {
+      // A later resume retries registration without interrupting the CRM.
+    } finally {
+      _registeringNotifications = false;
+    }
   }
 
   void _startRealtime() {
@@ -211,6 +258,7 @@ class HttpBackend implements Backend {
         _me != null &&
         !SessionInterceptor.publicPaths.contains(e.requestOptions.uri.path)) {
       _me = null;
+      unawaited(AndroidNotifications.clear());
       _clearCache();
       unawaited(_tokens.clear());
       _emit();
@@ -330,6 +378,7 @@ class HttpBackend implements Backend {
     } on Problem catch (error) {
       if (error.status != 401) rethrow;
       await _tokens.clear();
+      await AndroidNotifications.clear();
       _me = null;
     }
   }
@@ -388,6 +437,7 @@ class HttpBackend implements Backend {
   @override
   Future<void> logout() async {
     _sessionEpoch++;
+    await AndroidNotifications.clear();
     await _realtime.stop();
     _me = null;
     _clearCache();
@@ -469,6 +519,30 @@ class HttpBackend implements Backend {
           CallRecord.fromJson),
     );
   }
+
+  Future<Map<String, dynamic>> staffCalls(String from, String to) => _run(
+        () => _dio.get<dynamic>('/api/v1/calls/staff',
+            queryParameters: {'from': from, 'to': to}),
+        (json) => json,
+      );
+
+  Future<Map<String, dynamic>> staffCallHistory(String phone) => _run(
+        () => _dio.get<dynamic>('/api/v1/calls/staff/history',
+            queryParameters: {'phone': phone}),
+        (json) => json,
+      );
+
+  Future<Map<String, dynamic>> staffCallback(String id) => _run(
+        () => _dio.get<dynamic>(
+            '/api/v1/calls/staff/${Uri.encodeComponent(id)}/callback'),
+        (json) => json,
+      );
+
+  Future<String> staffRecordingUrl(String id) => _run(
+        () => _dio.post<dynamic>(
+            '/api/v1/calls/staff/${Uri.encodeComponent(id)}/audio-ticket'),
+        (json) => json['url'] as String,
+      );
 
   @override
   Future<String> callRecordingUrl(int callId) => _run(
@@ -629,6 +703,7 @@ class HttpBackend implements Backend {
     int totalAmount = 0,
     int advanceAmount = 0,
     int employeeAmount = 0,
+    String? lengthMeters,
   }) async {
     final result = await _run(
       () => _dio.post<dynamic>('/api/v1/orders',
@@ -643,6 +718,7 @@ class HttpBackend implements Backend {
             'total_amount': totalAmount,
             'advance_amount': advanceAmount,
             'employee_amount': employeeAmount,
+            if (lengthMeters != null) 'length_meters': lengthMeters,
           },
           options: _idem()),
       Order.fromJson,
@@ -695,8 +771,8 @@ class HttpBackend implements Backend {
       _action(id, 'assign', {'assignee_id': assigneeId});
 
   @override
-  Future<Order> unassignOrder({required int id, required String reason}) =>
-      _action(id, 'unassign', {'reason': reason});
+  Future<Order> unassignOrder({required int id, String reason = ''}) =>
+      _action(id, 'unassign', {if (reason.isNotEmpty) 'reason': reason});
 
   @override
   Future<Order> submitOrder({required int id, String comment = ''}) =>
@@ -814,6 +890,55 @@ class HttpBackend implements Backend {
   Future<OrderRequest> withdrawRequest(int id) =>
       _requestAction(id, 'withdraw', null);
 
+  Future<Map<String, dynamic>> assistantUsage() =>
+      _run(() => _dio.get<dynamic>('/api/v1/assistant/usage'), (data) => data);
+
+  Future<Map<String, dynamic>> assistantChat() =>
+      _run(() => _dio.get<dynamic>('/api/v1/assistant/chat'), (data) => data);
+
+  Future<Map<String, dynamic>> sendAssistantMessage(int revision,
+      {String? text, Uint8List? audio}) {
+    final data = {
+      'revision': revision,
+      if (text != null) 'text': text,
+      if (audio != null)
+        'audio': MultipartFile.fromBytes(audio,
+            filename: 'voice.wav', contentType: MediaType('audio', 'wav')),
+    };
+    return _run(
+      () => _dio.post<dynamic>('/api/v1/assistant/chat',
+          data: audio == null ? data : FormData.fromMap(data),
+          options: Options(receiveTimeout: const Duration(seconds: 75))),
+      (data) => data,
+    );
+  }
+
+  Future<void> clearAssistantChat() => _run(
+      () => _dio.delete<dynamic>('/api/v1/assistant/chat'), (_) {});
+
+  Future<Map<String, dynamic>> assistantCompletedReport(
+      String start, String end,
+      {String? focus}) {
+    final parameters = {'start': start, 'end': end};
+    return _run(
+      () => focus == null
+          ? _dio.get<dynamic>('/api/v1/assistant/completed-report',
+              queryParameters: parameters)
+          : _dio.post<dynamic>('/api/v1/assistant/completed-report',
+              data: {...parameters, 'focus': focus},
+              options: _idem()
+                  .copyWith(receiveTimeout: const Duration(seconds: 55))),
+      (data) => data,
+    );
+  }
+
+  Future<Map<String, dynamic>> assistantOrderDraft(int conversationId) => _run(
+      () => _dio.post<dynamic>(
+          '/api/v1/assistant/conversations/$conversationId/order-draft',
+          options:
+              _idem().copyWith(receiveTimeout: const Duration(seconds: 55))),
+      (data) => data);
+
   // ---- chats -----------------------------------------------------------
 
   Future<void> sendStructuredMessage(
@@ -831,8 +956,10 @@ class HttpBackend implements Backend {
 
   Future<void> markChatRead(int conversationId) async {
     try {
-      await _dio.post<dynamic>('/api/v1/conversations/$conversationId/read');
+      await _dio.post<dynamic>('/api/v1/conversations/$conversationId/read',
+          options: _idem());
       _invalidate('conversations');
+      _emit();
     } on DioException catch (e) {
       throw _asProblem(e);
     }
@@ -933,19 +1060,34 @@ class HttpBackend implements Backend {
   }
 
   @override
-  Future<List<ChatMessage>> messagesFor(int conversationId) =>
-      _cached('messages:$conversationId', () async {
-        try {
-          final r = await _dio
-              .get<dynamic>('/api/v1/conversations/$conversationId/messages');
-          final list =
-              ((r.data as Map<String, dynamic>)['results'] as List? ?? const [])
-                  .cast<Map<String, dynamic>>();
-          return list.map(_msgFromJson).toList().reversed.toList();
-        } on DioException catch (e) {
-          throw _asProblem(e);
-        }
-      });
+  Future<List<ChatMessage>> messagesFor(int conversationId) async =>
+      (await messagePage(conversationId)).messages;
+
+  Future<({List<ChatMessage> messages, int? nextBeforeId})> messagePage(
+      int conversationId,
+      {int? beforeId}) {
+    Future<({List<ChatMessage> messages, int? nextBeforeId})> load() async {
+      try {
+        final r = await _dio.get<dynamic>(
+          '/api/v1/conversations/$conversationId/messages',
+          queryParameters: {if (beforeId != null) 'before_id': beforeId},
+        );
+        final data = r.data as Map<String, dynamic>;
+        final list =
+            (data['results'] as List? ?? const []).cast<Map<String, dynamic>>();
+        return (
+          messages: list.reversed.map(_msgFromJson).toList(),
+          nextBeforeId: (data['next_before_id'] as num?)?.toInt(),
+        );
+      } on DioException catch (e) {
+        throw _asProblem(e);
+      }
+    }
+
+    return beforeId == null
+        ? _cached('messages:$conversationId', load)
+        : load();
+  }
 
   ChatMessage _msgFromJson(Map<String, dynamic> j) {
     DateTime ts;

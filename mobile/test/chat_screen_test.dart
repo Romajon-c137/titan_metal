@@ -10,7 +10,11 @@ import 'package:flutter_test/flutter_test.dart';
 class _ChatFixture extends FakeBackend {
   bool failSend = false;
   Completer<void>? sendGate;
+  Completer<void>? messageLoadGate;
+  final updates = StreamController<void>.broadcast();
   final List<ChatMessage> newMessages = [];
+  @override
+  Stream<void> get changes => updates.stream;
   @override
   Future<List<Conversation>> conversations() async => [
         Conversation(
@@ -22,21 +26,28 @@ class _ChatFixture extends FakeBackend {
             contactId: null)
       ];
   @override
-  Future<List<ChatMessage>> messagesFor(int id) async => [
-        ChatMessage(
-            id: 1,
-            text: 'Привет',
-            direction: 'in',
-            createdAt: DateTime(2026, 10, 1, 12),
-            status: 'received'),
-        ChatMessage(
-            id: 2,
-            text: 'Мой ответ',
-            direction: 'out',
-            createdAt: DateTime(2026, 10, 1, 12, 1),
-            status: 'sent'),
-        ...newMessages,
-      ];
+  Future<List<ChatMessage>> messagesFor(int id) async {
+    final snapshot = [
+      ChatMessage(
+          id: 1,
+          text: 'Привет',
+          direction: 'in',
+          createdAt: DateTime(2026, 10, 1, 12),
+          status: 'received'),
+      ChatMessage(
+          id: 2,
+          text: 'Мой ответ',
+          direction: 'out',
+          createdAt: DateTime(2026, 10, 1, 12, 1),
+          status: 'sent'),
+      ...newMessages,
+    ];
+    final gate = messageLoadGate;
+    messageLoadGate = null;
+    if (gate != null) await gate.future;
+    return snapshot;
+  }
+
   @override
   Future<ChatMessage> sendMessage(
       {required int conversationId, required String text}) async {
@@ -57,6 +68,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(backend.updates.close);
     await tester.pumpWidget(ProviderScope(
         overrides: [backendProvider.overrideWithValue(backend)],
         child: const MaterialApp(home: ChatScreen(conversationId: 1))));
@@ -99,6 +111,8 @@ void main() {
       (tester) async {
     await open(tester, _ChatFixture());
     expect(find.text('Тестовый чат'), findsOneWidget);
+    final composer = tester.getRect(find.byType(TextField));
+    expect(844 - composer.bottom, greaterThanOrEqualTo(22));
     expect(tester.takeException(), isNull);
     await tester.longPress(find.text('Привет'));
     await tester.pumpAndSettle();
@@ -111,7 +125,7 @@ void main() {
 
   testWidgets('swiping a message right starts a focused reply', (tester) async {
     await open(tester, _ChatFixture());
-    await tester.drag(find.byKey(const ValueKey(1)), const Offset(80, 0));
+    await tester.drag(find.text('Привет'), const Offset(80, 0));
     await tester.pumpAndSettle();
 
     expect(find.text('Ответ на сообщение'), findsOneWidget);
@@ -173,7 +187,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('pending uses one check and sending uses two checks',
+  testWidgets('pending and sending are not displayed as delivered',
       (tester) async {
     final backend = _ChatFixture();
     backend.newMessages.addAll([
@@ -195,14 +209,14 @@ void main() {
     expect(
         find.descendant(
             of: find.byKey(const ValueKey(3)),
-            matching: find.byIcon(Icons.done)),
+            matching: find.byIcon(Icons.schedule)),
         findsOneWidget);
     expect(
         find.descendant(
             of: find.byKey(const ValueKey(4)),
-            matching: find.byIcon(Icons.done_all)),
+            matching: find.byIcon(Icons.schedule)),
         findsOneWidget);
-    expect(find.byIcon(Icons.access_time), findsNothing);
+    expect(find.byIcon(Icons.done_all), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -239,6 +253,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Новое входящее'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('realtime refresh arriving during a request is replayed',
+      (tester) async {
+    final backend = _ChatFixture();
+    await open(tester, backend);
+    final gate = Completer<void>();
+    backend.messageLoadGate = gate;
+    backend.updates.add(null);
+    await tester.pump();
+    expect(backend.messageLoadGate, isNull);
+
+    backend.newMessages.add(ChatMessage(
+        id: 3,
+        text: 'Сообщение пришло во время загрузки',
+        direction: 'in',
+        createdAt: DateTime(2026, 10, 1, 12, 2),
+        status: 'received'));
+    backend.updates.add(null);
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Сообщение пришло во время загрузки'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -848,6 +848,7 @@ class FakeBackend implements Backend {
     int totalAmount = 0,
     int advanceAmount = 0,
     int employeeAmount = 0,
+    String? lengthMeters,
   }) async {
     await _delay();
     final u = _currentUser!;
@@ -873,6 +874,7 @@ class FakeBackend implements Backend {
       createdAt: now,
       allowedActions: const [],
       description: description.trim(),
+      lengthMeters: lengthMeters,
       address: address.trim(),
       contact: _contactBriefById(contactId),
       conversationId: contactId,
@@ -933,6 +935,10 @@ class FakeBackend implements Backend {
       if (fields.containsKey('description'))
         next = next.copyWith(
             description: (fields['description'] as String).trim());
+      if (fields.containsKey('length_meters')) {
+        next = next.copyWith(lengthMeters: fields['length_meters'] as String?,
+            clearLengthMeters: fields['length_meters'] == null);
+      }
       if (fields.containsKey('address'))
         next = next.copyWith(address: (fields['address'] as String).trim());
       if (fields.containsKey('district_id')) {
@@ -1012,21 +1018,14 @@ class FakeBackend implements Backend {
     );
     if (target.role != Role.employee)
       throw _validation('assignee_id', 'Назначить можно только сотрудника');
-    if (!asExtra) {
-      final active = _orders
-          .where((x) =>
-              x.assignee?.id == target.id && x.status == OrderStatus.inProgress)
-          .map((x) => x.id)
-          .toList();
-      if (active.isNotEmpty) {
-        throw Problem.local(
-          code: 'employee_has_active_order',
-          title: 'Сотрудник занят',
-          detail: '${target.fullName} уже работает над заказом.',
-          status: 409,
-        );
-      }
+    if (!asExtra &&
+        o.status == OrderStatus.inProgress &&
+        o.assignee?.id == target.id) {
+      throw _validation('assignee_id', 'Этот сотрудник уже исполнитель');
     }
+    final isExtra = asExtra ||
+        _orders.any((x) =>
+            x.assignee?.id == target.id && x.status == OrderStatus.inProgress);
     final before = o.status;
     _mutateOrder(
         id,
@@ -1036,7 +1035,7 @@ class FakeBackend implements Backend {
               assigneeName: target.fullName,
               takenAt: DateTime.now(),
               version: order.version + 1,
-              isExtra: asExtra,
+              isExtra: isExtra,
             ));
     _appendTransition(id, 'assign', before, OrderStatus.inProgress, admin.id,
         requestId: requestId);
@@ -1045,7 +1044,7 @@ class FakeBackend implements Backend {
     return _serialize(_orderById(id), admin);
   }
 
-  Future<Order> unassignOrder({required int id, required String reason}) async {
+  Future<Order> unassignOrder({required int id, String reason = ''}) async {
     await _delay();
     final u = _currentUser!;
     if (u.role != Role.admin)
@@ -1781,6 +1780,8 @@ extension OrderCopy on Order {
     int? employeeAmount,
     int? finalAmount,
     bool clearCompletion = false,
+    String? lengthMeters,
+    bool clearLengthMeters = false,
   }) {
     UserBrief? nextAssignee;
     if (assigneeId == null && assigneeName == null) {
@@ -1803,6 +1804,7 @@ extension OrderCopy on Order {
       createdAt: createdAt,
       allowedActions: allowedActions ?? this.allowedActions,
       description: description ?? this.description,
+      lengthMeters: clearLengthMeters ? null : lengthMeters ?? this.lengthMeters,
       address: address ?? this.address,
       contact: contact ?? this.contact,
       conversationId: conversationId ?? this.conversationId,
@@ -1837,6 +1839,7 @@ extension OrderCopy on Order {
         createdAt: createdAt,
         allowedActions: allowedActions,
         description: description,
+        lengthMeters: lengthMeters,
         address: address,
         contact: contact,
         conversationId: conversationId,

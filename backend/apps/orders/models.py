@@ -17,6 +17,7 @@ class Order(TimestampedModel):
     )
     title = models.CharField(max_length=120)
     description = models.TextField(blank=True)
+    length_meters = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     district = models.ForeignKey("districts.District", on_delete=models.PROTECT, related_name="+")
     address = models.CharField(max_length=300, blank=True, default="")
     contact = models.ForeignKey("contacts.Contact", on_delete=models.PROTECT, related_name="+")

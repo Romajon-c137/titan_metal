@@ -10,6 +10,7 @@ class NavigationPillItem extends StatelessWidget {
     required this.radius,
     required this.onTap,
     this.count = 0,
+    this.fillSelected = true,
   });
   final IconData icon;
   final IconData selectedIcon;
@@ -18,6 +19,7 @@ class NavigationPillItem extends StatelessWidget {
   final double radius;
   final VoidCallback onTap;
   final int count;
+  final bool fillSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +41,7 @@ class NavigationPillItem extends StatelessWidget {
         highlightColor: activeBg,
         child: Container(
           decoration: BoxDecoration(
-            color: selected ? activeBg : Colors.transparent,
+            color: selected && fillSelected ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(radius),
           ),
           alignment: Alignment.center,
